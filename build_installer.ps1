@@ -53,13 +53,18 @@ if (-not (Select-String -Path $iss -Pattern ('#define MyAppVersion "' + $ver + '
 }
 
 # --- 3. Inno Setup ----------------------------------------------------------
+# The .iss targets Inno Setup 7 (its Pascal API — RegWriteStringValue,
+# TWizardPage — does not exist in classic 6.x). 6.7+ shares the new engine
+# and also works; it is listed second so a 7.x install is preferred.
 Write-Host "==> Inno Setup build" -ForegroundColor Cyan
 $iscc = @(
-    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe"),
+    "C:\Program Files\Inno Setup 7\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
     "C:\Program Files\Inno Setup 6\ISCC.exe",
-    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $iscc) { throw "ISCC.exe not found - install Inno Setup 6 first" }
+if (-not $iscc) { throw "ISCC.exe not found - install Inno Setup 7 (or 6.7+) first" }
 
 & $iscc (Join-Path $root "installer\Mutuo.iss") 2>&1 | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
