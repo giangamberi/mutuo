@@ -37,9 +37,20 @@ $ver = & $py -c "import version; print(version.__version__)" 2>&1
 if ($LASTEXITCODE -ne 0 -or -not $ver) { throw "could not read version from version.py" }
 $ver = "$ver".Trim()
 $iss = Join-Path $root "installer\Mutuo.iss"
-(Get-Content $iss -Raw) -replace '(?m)^#define MyAppVersion ".*"$', "#define MyAppVersion `"$ver`"" |
-    Set-Content $iss -NoNewline
+# line-based match: the earlier raw (?m)^...$ -replace silently no-oped on
+# CRLF files and shipped an installer with the stale version
+$lines = Get-Content $iss
+for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match '^#define MyAppVersion ') {
+        $lines[$i] = "#define MyAppVersion `"$ver`""
+    }
+}
+Set-Content $iss -Value $lines -NoNewline -Encoding Default
 Write-Host "    version $ver -> $iss"
+# verify the sync actually landed
+if (-not (Select-String -Path $iss -Pattern ('#define MyAppVersion "' + $ver + '"') -SimpleMatch -Quiet)) {
+    throw "version sync failed: $iss still does not contain version $ver"
+}
 
 # --- 3. Inno Setup ----------------------------------------------------------
 Write-Host "==> Inno Setup build" -ForegroundColor Cyan

@@ -8,7 +8,7 @@
 ; it lives in %APPDATA%\Mutuo, so updates never touch it.
 
 #define MyAppName "Mutuo"
-#define MyAppVersion "0.7.0"
+#define MyAppVersion "0.8.0"
 #define MyAppPublisher "Mutuo"
 #define MyAppExeName "Mutuo.exe"
 
@@ -43,7 +43,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 ; Opt-in so an existing .torrent handler is never taken over silently.
-Name: "torrentassoc"; Description: "Associate .torrent files with Mutuo"; GroupDescription: "File associations:"; Flags: unchecked installonly
+; (Tasks are install-only by nature — the stock uninstaller shows no task
+; page, so no uninstaller-side flag is needed or available.)
+Name: "torrentassoc"; Description: "Associate .torrent files with Mutuo"; GroupDescription: "File associations:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\Mutuo\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -60,10 +62,6 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 //   Mutuo.TorrentFile  — file class, double-click -> Mutuo.exe --open <file>
 //   Applications\Mutuo.exe\shell\open  — "Open with" entry for .torrent
 //   .torrent\UserChoice — the association Windows actually honours
-var
-  UninstallDelDataPage: TNewPage;
-  UninstallDelDataCheck: TNewCheckBox;
-
 procedure SetTorrentAssociation(DoInstall: Boolean);
 var
   Cmd: String;
@@ -72,15 +70,15 @@ begin
   if DoInstall then
   begin
     Cmd := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --open "%1"';
-    RegSetValue(HKCU, 'Software\Classes\Mutuo.TorrentFile', '', 'Mutuo torrent file', svString);
-    RegSetValue(HKCU, 'Software\Classes\Mutuo.TorrentFile\DefaultIcon', '',
-      ExpandConstant('{app}\{#MyAppExeName}') + ',0', svString);
-    RegSetValue(HKCU, 'Software\Classes\Mutuo.TorrentFile\shell\open\command', '', Cmd, svString);
-    RegSetValue(HKCU, 'Software\Classes\Applications\Mutuo.exe\shell\open\command', '',
-      '"%1" --open "%2"', svString);
-    RegSetValue(HKCU, 'Software\Classes\.torrent', '', 'Mutuo.TorrentFile', svString);
-    RegSetDwordValue(HKCU, 'Software\Classes\.torrent\UserChoice', 'IsSupportedClass', 1);
-    RegSetValue(HKCU, 'Software\Classes\.torrent\UserChoice', 'ProgId', 'Mutuo.TorrentFile', svString);
+    RegWriteStringValue(HKCU, 'Software\Classes\Mutuo.TorrentFile', '', 'Mutuo torrent file');
+    RegWriteStringValue(HKCU, 'Software\Classes\Mutuo.TorrentFile\DefaultIcon', '',
+      ExpandConstant('{app}\{#MyAppExeName}') + ',0');
+    RegWriteStringValue(HKCU, 'Software\Classes\Mutuo.TorrentFile\shell\open\command', '', Cmd);
+    RegWriteStringValue(HKCU, 'Software\Classes\Applications\Mutuo.exe\shell\open\command', '',
+      '"%1" --open "%2"');
+    RegWriteStringValue(HKCU, 'Software\Classes\.torrent', '', 'Mutuo.TorrentFile');
+    RegWriteDWordValue(HKCU, 'Software\Classes\.torrent\UserChoice', 'IsSupportedClass', 1);
+    RegWriteStringValue(HKCU, 'Software\Classes\.torrent\UserChoice', 'ProgId', 'Mutuo.TorrentFile');
   end
   else
   begin
@@ -103,28 +101,22 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Answer: Integer;
 begin
   if CurUninstallStep <> usUninstall then
     Exit;
   // the stock uninstaller has no task page, so the data-delete option is a
-  // checkbox on a custom page (only offered when the data dir exists)
-  if (UninstallDelDataCheck <> nil) and UninstallDelDataCheck.Checked then
-    DelTree(ExpandConstant('{userappdata}\Mutuo'), True, True, True);
+  // Yes/No confirmation (only offered when the data dir exists)
+  if DirExists(ExpandConstant('{userappdata}\Mutuo')) then
+  begin
+    Answer := MsgBox(
+      'Also delete all user data (profiles, downloads, settings) stored in' + #13#10 +
+      ExpandConstant('{userappdata}\Mutuo') + '?',
+      mbConfirmation, MB_YESNO);
+    if Answer = IDYES then
+      DelTree(ExpandConstant('{userappdata}\Mutuo'), True, True, True);
+  end;
   if IsTaskSelected('torrentassoc') then
     SetTorrentAssociation(False);
-end;
-
-procedure InitializeUninstallDialog;
-begin
-  if not DirExists(ExpandConstant('{userappdata}\Mutuo')) then
-    Exit;
-  UninstallDelDataPage := WizardForm.CreatePage(usReady,
-    'Delete user data',
-    'Profiles, downloads and settings are stored in ' +
-    ExpandConstant('{userappdata}\Mutuo'));
-  UninstallDelDataPage.HideBackButton := True;
-  UninstallDelDataCheck := TNewCheckBox.Create(UninstallDelDataPage);
-  UninstallDelDataCheck.Parent := UninstallDelDataPage.Surface;
-  UninstallDelDataCheck.SetBounds(6, 10, WizardForm.Surface.Width - 12, 40);
-  UninstallDelDataCheck.Caption := 'Also delete all user data (profiles, downloads, settings)';
 end;

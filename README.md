@@ -294,13 +294,16 @@ and excluded from the installer. **Full guide with a complete example:
    plugins are bundled.
 2. Inno Setup packages it into `installer\output\Mutuo-Setup-<ver>.exe`.
 
-Prereqs: PyInstaller in the venv (`pip install pyinstaller`) and Inno Setup
-6 (`winget install JRSoftware.InnoSetup`).
+Prereqs: PyInstaller in the venv (`pip install pyinstaller`) and
+**Inno Setup 7** (download from the official site; the `6` line on winget
+is 6.7+, which changed its Pascal API and its license — the script targets
+7.x). Inno Setup 6.7+ and 7 are free for personal use; commercial use
+requires a purchased license.
 
 **Linux / macOS:** `./build_bundle.sh` — must run on the target platform
-(PyInstaller can't cross-compile). The GitHub Actions workflow
-(`.github/workflows/release.yml`) builds all three platforms and attaches
-them to the release when you push a `v*` tag.
+(PyInstaller can't cross-compile). There is no CI build: release binaries
+are built locally like this and attached to the GitHub release page
+manually.
 
 ## Testing
 
