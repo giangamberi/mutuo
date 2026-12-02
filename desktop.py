@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -111,6 +112,12 @@ READY_TIMEOUT = 30.0  # libtorrent session init + catalog sync can take a few s
 _server_proc: subprocess.Popen | None = None
 _server_lock = threading.Lock()
 _active_profile: str | None = None  # profile the running server serves
+# QOL state: the last-used profile is pinned first in the picker (never
+# auto-selected — a password-protected profile still wants a deliberate
+# unlock). PENDING_OPEN holds a file passed via --open until a profile is
+# selected, then it is added to that profile's catalog.
+_LAST_USED_FILE = DATA_DIR / "last_used_profile.json"
+PENDING_OPEN = ""
 
 
 def _log_path() -> Path:
@@ -357,7 +364,41 @@ class ProfileAPI:
         self._window = window
 
     def list_profiles(self) -> list[dict]:
-        return profiles.profiles.list()
+        out = profiles.profiles.list()
+        last = _last_used()
+        for p in out:
+            p["last_used"] = p["name"] == last
+        out.sort(key=lambda p: not p["last_used"])  # stable: last-used first
+        return out
+
+    def version(self) -> str:
+        try:
+            import version
+            return version.__version__
+        except Exception:
+            return "?"
+
+    def open_profile_folder(self) -> dict:
+        """Open the active profile's data folder in the system file manager
+        (Settings → 'Open profile folder')."""
+        d = DATA_DIR / "profiles" / (_active_profile or "")
+        if not d.is_dir():
+            d = DATA_DIR
+        try:
+            if os.name == "nt":
+                os.startfile(str(d))  # noqa
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(d)])
+            else:
+                subprocess.Popen(["xdg-open", str(d)])
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    def check_updates(self) -> dict:
+        """On-demand update check (Settings → 'Check for updates'); unlike
+        the startup check it ignores the once-a-day stamp."""
+        return _check_updates()
 
     def create_profile(self, name: str, password: str = "") -> dict:
         try:
@@ -391,7 +432,9 @@ class ProfileAPI:
             return {"ok": False, "error": _last_start_error
                     or "Server failed to start — see the log."}
         _active_profile = name
+        _set_last_used(name)
         self._navigate_later(APP_URL)
+        threading.Thread(target=_upload_pending_open, daemon=True).start()
         return {"ok": True}
 
     def switch_profile(self) -> dict:
@@ -453,8 +496,13 @@ def _version_tuple(v: str) -> tuple:
     return tuple(out)
 
 
-def check_for_updates() -> None:
-    """Background thread: prompt for an update if a newer release is out."""
+UPDATE_CHECK_INTERVAL = 86400.0  # the automatic check runs at most once a day
+_UPDATE_STAMP = DATA_DIR / "update_check.json"
+
+
+def _check_updates() -> dict:
+    """One query against the release feed. Returns {ok, current, latest,
+    newer, url} — ok is False when the feed can't be reached."""
     try:
         import version
         current = version.__version__
@@ -465,21 +513,155 @@ def check_for_updates() -> None:
         with urllib.request.urlopen(req, timeout=10) as r:
             data = json.loads(r.read())
         latest = (data.get("tag_name") or "").lstrip("v")
-        if not latest or _version_tuple(latest) <= _version_tuple(current):
+        return {"ok": True, "current": current, "latest": latest,
+                "newer": bool(latest)
+                and _version_tuple(latest) > _version_tuple(current),
+                "url": RELEASE_URL}
+    except Exception:
+        return {"ok": False, "error": "could not reach the release feed"}
+
+
+def check_for_updates() -> None:
+    """Startup background thread: prompt for an update if a newer release is
+    out. At most one automatic check per day (stamp in the data dir);
+    Settings → 'Check for updates' bypasses the stamp via
+    ProfileAPI.check_updates."""
+    try:
+        last = json.loads(_UPDATE_STAMP.read_text(encoding="utf-8"))
+        if time.time() - float(last.get("ts", 0)) < UPDATE_CHECK_INTERVAL:
             return
-        if os.name != "nt":
-            return
+        _UPDATE_STAMP.write_text(json.dumps({"ts": time.time()}), encoding="utf-8")
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass  # first launch / corrupt stamp — check now
+    if os.name != "nt":
+        return  # the prompt is a native MessageBox — Windows only
+    r = _check_updates()
+    if not r.get("ok") or not r.get("newer"):
+        return
+    try:
         import ctypes
         MB_YESNO = 0x00000004
         ans = ctypes.windll.user32.MessageBoxW(
             0,
-            f"A new version of Mutuo is available: {latest} "
-            f"(you have {current}).\n\nClick Yes to open the download page.",
+            f"A new version of Mutuo is available: {r['latest']} "
+            f"(you have {r['current']}).\n\nClick Yes to open the download page.",
             "Mutuo — update available", MB_YESNO)
         if ans == 1:  # IDYES
             webbrowser.open(RELEASE_URL)
     except Exception:
-        pass  # offline / API down / not Windows — never disturb the user
+        pass  # never disturb the user
+
+
+# ---- startup errors --------------------------------------------------------
+# Anything that fails before the app window exists (missing WebView2
+# runtime, window backend error) would otherwise be a console traceback and
+# a process that dies silently in a frozen build. Report it where the user
+# can read it: message box (Windows) or stderr, plus a log file to share.
+
+WEBVIEW2_DOWNLOAD = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+# Evergreen (auto-updating) WebView2 runtime client ID. The runtime
+# installer records its version at EdgeUpdate\Clients\<id>, value "pv".
+_WEBVIEW2_CLIENT = r"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+
+def _webview2_runtime_version() -> str:
+    """Version of the installed Evergreen WebView2 runtime, "" if none.
+    Windows only. Machine-wide installs register in both registry views
+    (a 32-bit process reads the 32-bit view by default) and per-user
+    installs live under HKCU — check all three."""
+    import winreg
+    sub = rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{_WEBVIEW2_CLIENT}"
+    views = (
+        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
+        (winreg.HKEY_CURRENT_USER, 0),
+    )
+    for root, flags in views:
+        try:
+            with winreg.OpenKey(root, sub, 0, winreg.KEY_READ | flags) as k:
+                v, _ = winreg.QueryValueEx(k, "pv")
+                return str(v)
+        except OSError:
+            continue
+    return ""
+
+
+def _fail_startup(summary: str, details: str = "",
+                  offer_url: str = "") -> None:
+    """Fatal problem before any window exists: save the full report to
+    startup-error.log, echo it to stderr, and show a message box (Windows).
+    With offer_url the box is Yes/No and Yes opens the link."""
+    log = DATA_DIR / "startup-error.log"
+    try:
+        log.write_text(summary + ("\n\n" + details if details else ""),
+                       encoding="utf-8")
+    except OSError:
+        log = None
+    print(summary, file=sys.stderr)
+    if details:
+        print(details, file=sys.stderr)
+    if os.name != "nt":
+        if log:
+            print(f"Full details: {log}", file=sys.stderr)
+        return
+    import ctypes
+    MB_YESNO = 0x00000004
+    MB_ICONERROR = 0x00000010
+    text = summary[:800]
+    if log:
+        text += f"\n\nFull details saved to:\n{log}"
+    if offer_url:
+        text += "\n\nClick Yes to open the download page."
+        ans = ctypes.windll.user32.MessageBoxW(
+            0, text, "Mutuo — cannot start", MB_YESNO | MB_ICONERROR)
+        if ans == 1:  # IDYES
+            webbrowser.open(offer_url)
+    else:
+        ctypes.windll.user32.MessageBoxW(0, text, "Mutuo — cannot start",
+                                         MB_ICONERROR)
+
+
+def _last_used() -> str:
+    try:
+        return json.loads(_LAST_USED_FILE.read_text(encoding="utf-8")).get("name", "")
+    except (OSError, json.JSONDecodeError, ValueError):
+        return ""
+
+
+def _set_last_used(name: str) -> None:
+    try:
+        _LAST_USED_FILE.write_text(json.dumps({"name": name}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _upload_pending_open() -> None:
+    """Add the --open file to the profile the user just selected."""
+    global PENDING_OPEN
+    path, PENDING_OPEN = PENDING_OPEN, ""
+    if not path:
+        return
+    p = Path(path)
+    if not p.is_file():
+        print(f"open: file not found: {path}", file=sys.stderr)
+        return
+    time.sleep(1.5)  # let the window navigate before the catalog changes
+    import uuid
+    boundary = uuid.uuid4().hex
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="files"; filename="{p.name}"\r\n'
+        "Content-Type: application/x-bittorrent\r\n\r\n"
+    ).encode() + p.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(
+        f"http://{HOST}:{PORT}/api/torrent",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+    except Exception as e:  # noqa: BLE001
+        print(f"open: failed to add {p.name}: {e}", file=sys.stderr)
 
 
 # ---- window ----------------------------------------------------------------
@@ -497,6 +679,37 @@ def main() -> None:
         run_server(sys.argv[2])
         return
 
+    # Optional launch args:
+    #   --profile <name>  skip the picker and open that profile directly
+    #                     (password-protected profiles fall back to the
+    #                     picker, which then unlocks as usual)
+    #   --open <file>     add this .torrent file once any profile is selected
+    #                     (used by the OS ".torrent opens with Mutuo"
+    #                     association)
+    global PENDING_OPEN
+    direct_profile = ""
+    for i, arg in enumerate(sys.argv[1:]):
+        if i + 1 < len(sys.argv) - 1:
+            if arg == "--profile":
+                direct_profile = sys.argv[i + 2]
+            elif arg == "--open":
+                PENDING_OPEN = sys.argv[i + 2]
+
+    # The window is a WebView2 (pywebview's Windows backend), which needs
+    # the Evergreen runtime: preinstalled on Windows 11 and delivered by
+    # Windows Update on current Windows 10, but absent on LTSC or stripped
+    # images. Fail with a clear message + download link before the window
+    # machinery raises its own opaque error.
+    if os.name == "nt" and not _webview2_runtime_version():
+        _fail_startup(
+            "The Microsoft Edge WebView2 runtime was not found on this "
+            "computer. Mutuo's window is a WebView2, so it cannot open "
+            "without the runtime.\n\n"
+            "Install the Evergreen runtime (a one-time install that "
+            "updates itself, published by Microsoft): " + WEBVIEW2_DOWNLOAD,
+            offer_url=WEBVIEW2_DOWNLOAD)
+        return
+
     api = None
     closing = {"flag": False}
 
@@ -507,27 +720,45 @@ def main() -> None:
         stop_server()
 
     api = ProfileAPI(window=None)  # window set below once it exists
-    window = webview.create_window(
-        "Mutuo",
-        PROFILES_URL,
-        width=1100,
-        height=760,
-        min_size=(760, 520),
-        background_color="#14161a",
-        js_api=api,
-        # pywebview defaults to text_select=False, which injects
-        # "body { user-select: none }" and blocks selecting/copying text in
-        # the reader. Enable it so txt/HTML content can be selected (images
-        # are unaffected — they have no text to select).
-        text_select=True,
-    )
+    try:
+        window = webview.create_window(
+            "Mutuo",
+            PROFILES_URL,
+            width=1100,
+            height=760,
+            min_size=(760, 520),
+            background_color="#14161a",
+            js_api=api,
+            # pywebview defaults to text_select=False, which injects
+            # "body { user-select: none }" and blocks selecting/copying text
+            # in the reader. Enable it so txt/HTML content can be selected
+            # (images are unaffected — they have no text to select).
+            text_select=True,
+        )
+    except Exception:
+        tb = traceback.format_exc()
+        _fail_startup("Mutuo could not create its window:\n"
+                      + tb.strip().splitlines()[-1], details=tb)
+        return
     api._window = window
     window.events.closing += on_close
 
     # offer an update if a newer release is out (background, non-blocking)
     threading.Thread(target=check_for_updates, daemon=True).start()
+    if direct_profile:
+        # the picker window is already up; selecting the profile navigates it
+        # straight to the app (a wrong/protected password just leaves the
+        # picker on screen)
+        threading.Thread(target=lambda: api.select_profile(direct_profile, ""),
+                         daemon=True).start()
 
-    webview.start()
+    try:
+        webview.start()
+    except Exception:
+        tb = traceback.format_exc()
+        _fail_startup("Mutuo's window failed while running:\n"
+                      + tb.strip().splitlines()[-1], details=tb)
+        return
     # webview.start() returns when the window is closed
     stop_server()
 

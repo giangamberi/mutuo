@@ -37,6 +37,7 @@ from pydantic import BaseModel
 import opds
 import plugin_loader
 import profiles
+import version
 from catalog import Catalog, ProviderCatalog
 from torrent_engine import TorrentEngine, TorrentError, _ih_hex
 
@@ -137,6 +138,7 @@ async def _no_cache_static(request, call_next):
 def get_profile() -> JSONResponse:
     p = profiles.profiles.get(PROFILE_NAME) or {}
     return JSONResponse({"ok": True, "name": PROFILE_NAME,
+                         "version": version.__version__,
                          "has_password": bool(p.get("has_password"))})
 
 
@@ -233,6 +235,40 @@ def list_torrents(files: int = 1, skip: str = "") -> JSONResponse:
         skipset = {s.strip() for s in skip.split(",") if s.strip()}
         items = [t for t in items if t["info_hash"] not in skipset]
     return JSONResponse(items)
+
+
+@app.get("/api/engine")
+def engine_info() -> JSONResponse:
+    """Session-level engine stats. dht_nodes = 0 means the DHT routing table
+    is empty (cold start or the network blocks DHT), which is the usual cause
+    of magnet-only torrents sitting at 0 peers."""
+    return JSONResponse({"dht_nodes": engine.dht_nodes()})
+
+
+@app.get("/api/storage")
+def storage_info() -> JSONResponse:
+    """Profile storage usage: per-torrent downloaded/total plus the saved
+    content dirs, so 'downloads/ grows forever' is visible and actionable."""
+    torrents = engine.status(include_files=False)
+    total_done = sum(t["total_done"] for t in torrents)
+    total_size = sum(t["total_size"] for t in torrents)
+    other = 0
+    for d in (PDF_DIR, TEXT_DIR, EPUB_DIR, FILES_DIR, UPLOAD_DIR):
+        try:
+            for f in d.rglob("*"):
+                if f.is_file():
+                    other += f.stat().st_size
+        except OSError:
+            pass
+    return JSONResponse({
+        "torrents": [{"ih": t["info_hash"], "name": t["name"],
+                      "done": t["total_done"], "total": t["total_size"],
+                      "state": t["state"]} for t in torrents],
+        "total_downloaded": total_done,
+        "total_size": total_size,
+        "other": other,
+        "total": total_done + other,
+    })
 
 
 @app.get("/api/torrent")
@@ -869,23 +905,79 @@ def set_plugin_config(pid: str, req: PluginConfigRequest) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+# ---- live-search result cache ---------------------------------------------
+# Re-running the same search re-hits the upstream API for identical results.
+# That matters when the quota is the bottleneck (Google Books' shared keyless
+# quota 429s hard) or the source is flaky (Gutendex bad windows cost 20 s per
+# attempt). Results are cached per (plugin, query, config) for an hour;
+# errors are never cached, and fresh=1 bypasses (and refreshes) the entry.
+SEARCH_CACHE_TTL = 3600.0
+SEARCH_CACHE_MAX = 200
+SEARCH_CACHE_FILE = PROFILE_DIR / "search_cache.json"
+
+
+def _search_cache_load() -> dict:
+    try:
+        return json.loads(SEARCH_CACHE_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+_search_cache: dict = _search_cache_load()
+_search_cache_lock = threading.Lock()
+
+
 @app.get("/api/plugins/{pid}/search")
-def search_plugin(pid: str, query: str = "", config: str = "") -> JSONResponse:
+def search_plugin(pid: str, query: str = "", config: str = "",
+                  fresh: bool = False) -> JSONResponse:
     """Run a plugin's live search(query, config) and return its items. The
-    config is passed as a JSON string (query params can't carry objects)."""
+    config is passed as a JSON string (query params can't carry objects).
+    Repeated identical searches are served from the result cache (see
+    SEARCH_CACHE_TTL) — pass fresh=1 to force a live search."""
     cfg = {}
     if config:
         try:
             cfg = json.loads(config)
         except json.JSONDecodeError:
             cfg = {}
+    key = f"{pid}|{query}|{json.dumps(cfg, sort_keys=True)}"
+    if not fresh:
+        with _search_cache_lock:
+            hit = _search_cache.get(key)
+        if hit and time.time() - hit["ts"] < SEARCH_CACHE_TTL:
+            return JSONResponse({"ok": True, "items": hit["items"], "cached": True})
     try:
         items = plugin_loader.search_plugin(pid, query, cfg)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc))
     except Exception as exc:
         raise HTTPException(502, f"plugin search failed: {exc}")
-    return JSONResponse({"ok": True, "items": items})
+    with _search_cache_lock:
+        _search_cache[key] = {"ts": time.time(), "items": items}
+        if len(_search_cache) > SEARCH_CACHE_MAX:
+            for k in sorted(_search_cache, key=lambda k: _search_cache[k]["ts"]
+                            )[:len(_search_cache) - SEARCH_CACHE_MAX]:
+                del _search_cache[k]
+        try:
+            tmp = SEARCH_CACHE_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(_search_cache), encoding="utf-8")
+            tmp.replace(SEARCH_CACHE_FILE)  # atomic, like the other registries
+        except OSError:
+            pass  # the in-memory cache still serves this process
+    return JSONResponse({"ok": True, "items": items, "cached": False})
+
+
+@app.delete("/api/cache")
+def clear_search_cache() -> JSONResponse:
+    """Drop the live-search result cache (Settings → 'Clear caches')."""
+    global _search_cache
+    with _search_cache_lock:
+        _search_cache = {}
+        try:
+            SEARCH_CACHE_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return JSONResponse({"ok": True})
 
 
 class PluginResolveRequest(BaseModel):

@@ -93,6 +93,8 @@ class TorrentEngine:
         self._lock = threading.Lock()
         self._pending_prio: dict[str, set[int]] = {}     # hex -> pieces to prioritize
         self._pending_include: dict[str, set[int]] = {}  # hex -> file indices to include once metadata is ready (opt-in mode)
+        self._dht_nodes = 0
+        self._last_dht_poll = 0.0
         self._stop = False
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -148,6 +150,12 @@ class TorrentEngine:
         except Exception as exc:  # port range unavailable — keep default
             print(f"engine: listen_on failed ({exc}); using default port")
         self._load_state()
+        # Restart-safe: stop() leaves a dead thread behind, and a Python
+        # thread object can only be started once — replace it. An already
+        # running engine is left alone (double start is a no-op).
+        if self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     # ---------- public API (thread-safe; wait_* may block) ----------
@@ -222,6 +230,12 @@ class TorrentEngine:
         """Snapshot of a single torrent, or None when it is not in the session."""
         ts = self._torrents.get(ih_hex)
         return None if ts is None else self._entry(ts, include_files)
+
+    def dht_nodes(self) -> int:
+        """DHT routing table size. 0 = cold start or the network blocks DHT —
+        magnet-only torrents will sit at 0 peers until a tracker or a known
+        peer in the magnet provides metadata."""
+        return self._dht_nodes
 
     def _entry(self, ts: TorrentState, include_files: bool = True) -> dict:
         entry = {
@@ -459,6 +473,16 @@ class TorrentEngine:
 
     def _refresh_states(self) -> None:
         now = time.monotonic()
+        # DHT routing table size, refreshed at ~0.2 Hz (session.status() is a
+        # whole-session aggregation — not worth doing on every 250 ms tick).
+        # 0 means the table is empty: cold start, or the network blocks DHT —
+        # the UI surfaces it so "0 peers" is diagnosable, not a mystery.
+        if now - self._last_dht_poll >= 5.0:
+            self._last_dht_poll = now
+            try:
+                self._dht_nodes = self._session.status().dht_nodes
+            except Exception:
+                pass
         for handle in self._session.get_torrents():
             try:
                 status = handle.status()
@@ -578,6 +602,10 @@ class TorrentEngine:
 
     def stop(self) -> None:
         self._stop = True
+        # wait for the run loop to exit (it does within one 250 ms tick) so a
+        # subsequent start() never sees a half-dead thread
+        if self._thread.is_alive():
+            self._thread.join(timeout=2.0)
         try:
             self._save_state()  # final snapshot so the next start restores cleanly
         except Exception:

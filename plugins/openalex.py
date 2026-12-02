@@ -16,6 +16,7 @@ OpenAlex is the same idea (search the scholarly literature) via a proper API.
 import base64
 import io
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -119,6 +120,10 @@ def _is_direct_pdf(url: str) -> bool:
     path = p.path.lower()
     if path.endswith(".pdf"):
         return True
+    # journal endpoints that serve the file at a bare /pdf path
+    # (e.g. iopscience.iop.org/article/10.xxxx/7/076001/pdf)
+    if path.endswith("/pdf"):
+        return True
     if p.netloc.endswith("arxiv.org") and path.startswith("/pdf/"):
         return True
     return False
@@ -177,9 +182,11 @@ def search(query: str, config: dict) -> list[dict]:
     filters = []
     yf = (cfg.get("year_from") or "").strip()
     yt = (cfg.get("year_to") or "").strip()
-    if yf:
+    # OpenAlex's filter syntax is strict; an invalid box would 400 the whole
+    # search, so a non-year value is simply ignored
+    if re.fullmatch(r"\d{4}", yf):
         filters.append(f"from_publication_date:{yf}-01-01")
-    if yt:
+    if re.fullmatch(r"\d{4}", yt):
         filters.append(f"to_publication_date:{yt}-12-31")
     if filters:
         params["filter"] = ",".join(filters)

@@ -105,16 +105,23 @@ def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+# a valid arXiv category: lowercase letters/dashes, optionally one dot + a
+# subcategory (cs, hep-th, cs.CV, math.CO, cond-mat.dis-nn). Free text would
+# break the query syntax (HTTP 400), so anything that doesn't match is dropped.
+_CAT_RE = re.compile(r"^[a-z][a-z-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)?$")
+
+
 def _build_query(query: str, config: dict) -> str | None:
     """Build the arXiv search_query. Returns None for an empty query."""
     cfg = config or {}
-    q = (query or "").strip()
+    # double quotes would terminate the phrase early (HTTP 400), so strip them
+    q = (query or "").strip().replace('"', "").strip()
     if not q:
         return None
     field = _FIELDS.get(cfg.get("field") or "all", "all")
     parts = [f'{field}:"{q}"']  # phrase-search the user's terms
     cat = (cfg.get("category") or "").strip()
-    if cat:
+    if _CAT_RE.match(cat):
         parts.append(f"cat:{cat}")
     return " AND ".join(parts)
 

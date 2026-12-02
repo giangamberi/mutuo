@@ -156,6 +156,9 @@ immediately.
   fail fast with a clear message rather than retrying in a loop. The front
   end keeps the previous results on screen, so a fast, honest error is better
   than a hang.
+- **Personal plugins start off** — drop a file in and it appears in the
+  Plugins tab inactive; tick **Active** to get its search tab. The four
+  built-ins start active on a fresh profile.
 - **Personal plugins** — add your filename to `.gitignore` to keep it out of
   the repo and the installer (the built-ins are the git-tracked ones).
 - **Testing** — run the app (`python desktop.py`), open the Plugins tab, and

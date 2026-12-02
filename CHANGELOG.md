@@ -7,7 +7,67 @@ Mutuo started life as a single-file "PDF torrent reader" and grew into a
 desktop reading app. `v0.7.0` is the first tagged release and captures the
 app as it stands today; earlier work is folded into it below.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-02
+
+### Added
+- **Loading indicator for direct PDFs** — if PDF.js takes more than 300 ms to
+  render the first page (large files), a loading overlay appears until the
+  page is drawn; fast opens never flash it.
+- **DHT status** — the engine reports the DHT routing table size
+  (`GET /api/engine`); while the table is empty (cold start, or a network
+  that blocks DHT — the usual cause of magnet-only torrents sitting at
+  0 peers) the library status line shows a "DHT: 0 nodes" hint.
+- **Live-search result cache** — plugin searches are cached per
+  (plugin, query, config) for one hour, so repeat searches are instant and
+  stop re-hitting rate-limited sources (e.g. Google Books' shared keyless
+  quota); cached results are marked "(cached)", and `fresh=1` forces a live
+  search. Errors are never cached.
+- **Storage overview** — Settings → Storage shows per-torrent
+  downloaded/total sizes plus saved documents, with a "Delete data" action
+  per torrent.
+- **e2e Test D** — deterministic plugin-search + cache test against a local
+  HTTP stub.
+- **Version display** — Settings → Profile shows the running version; the
+  profile picker shows it in the footer.
+- **Open profile folder** — Settings → Profile → "Open profile folder"
+  opens the active profile's data directory in the file manager (desktop
+  shell only).
+- **Per-profile display settings** — reader and display preferences (theme,
+  fonts, list views, rail order, text size, …) are stored per profile, so
+  each profile keeps its own look; an existing un-namespaced preference
+  migrates to the current profile on first read.
+- **Clear search cache** — Settings → Storage → "Clear search cache" drops
+  all cached plugin search results.
+- **Last-used profile** — the profile picker remembers the last opened
+  profile, pins it to the top of the list, and marks it "last used".
+- **Command-line arguments** — `Mutuo.exe --profile <name>` opens a
+  profile directly (skips the picker; password-protected profiles still
+  prompt) and `Mutuo.exe --open <file>` queues a `.torrent` file to be
+  added to the profile that is selected.
+- **Update checks** — once a day at startup the desktop shell checks the
+  latest release and offers to open the download page if a newer version
+  exists; Settings → Profile → "Check for updates" runs the same check
+  on demand.
+- **Installer: remove user data on uninstall** — when
+  `%APPDATA%\Mutuo` exists the uninstaller offers a checkbox to delete all
+  user data (profiles, downloads, settings).
+- **Installer: .torrent association** — an opt-in installer task associates
+  `.torrent` files with Mutuo (`Mutuo.exe --open <file>`); uninstalling
+  removes only the association Mutuo set.
+- **Clear startup errors** — if the desktop shell cannot start (missing
+  WebView2 runtime, window backend failure), it now shows a message with
+  the error details instead of dying with a bare traceback, saves the full
+  report to `startup-error.log` in the data directory, and links to
+  Microsoft's WebView2 download page when that is the problem.
+
+### Changed
+- Built-in search plugins (arXiv, Google Books, OpenAlex, Gutenberg) now
+  start active on a fresh profile; personal plugins still start off. An
+  explicit toggle always wins.
+- Launch auto-resume is deferred 500 ms so the library list paints before
+  the last book reopens.
+- Opening a direct PDF from the sidebar no longer issues an extra
+  `/api/pdfs` request (the size comes from the last refresh).
 
 ## [0.7.2] - 2026-11-27
 

@@ -1,79 +1,102 @@
 # Mutuo
 
-> **Your personal bookshelf.** Paste a link, pick a book, start reading —
-> PDFs, papers, and web pages streamed straight from BitTorrent, all in one
-> native window.
+A desktop app for reading PDFs and books that are being downloaded over
+BitTorrent. The file opens as soon as the pieces for the pages you view are
+verified — not after the whole download finishes.
 
-The name is Latin for *"I lend"* — the app lends you the book, page by page,
-straight from the torrent. One app, one download pool, entirely yours: your
-shelf, favorites, and reading position are all local to your machine.
+The name is Latin for *"I lend"*: the reader works on the file while the
+torrent is still downloading. One app, one local download pool. Your shelf,
+favorites, and reading position are stored on your machine only — no
+account, no database, no setup.
 
-> **Want to try it?** No account, no database, no setup.
-> [Grab the Windows installer](#windows-installer) — or run
-> `python desktop.py` and you'll be reading in under a minute.
+**Install:** [Windows installer](https://github.com/giangamberi/mutuo/releases)
+— or from source: `pip install -r requirements.txt`, then
+`python desktop.py` (Python 3.10–3.13).
 
-[See the CHANGELOG](CHANGELOG.md) for the full release history.
+Full release history: [CHANGELOG](CHANGELOG.md).
 
-## 🚀 Try it in 60 seconds
+## Contents
 
-**Easiest:** download the
-[Windows installer](https://github.com/giangamberi/mutuo/releases), run it,
+- [Overview](#overview)
+- [Quick start](#quick-start)
+- [Profiles](#profiles)
+- [Where your data lives](#where-your-data-lives)
+- [Privacy](#privacy)
+- [How it works](#how-it-works)
+- [Installation](#installation)
+- [Testing](#testing)
+- [Design notes and known limits](#design-notes-and-known-limits)
+- [Legal](#legal)
+- [Customization](#customization)
+- [License](#license)
+
+## Overview
+
+- **Read from a link.** Paste an `https://…pdf` URL or a `magnet:` URI in
+  the header and it becomes a book, streamed page by page.
+- **Discover.** One search box queries your whole library at once — the
+  local files and every active search tab, in parallel — with the results
+  grouped by source.
+- **Built-in search.** Tabs for arXiv papers, Google Books, OpenAlex works,
+  and Project Gutenberg, with covers; results open directly in the reader.
+- **Book catalogs.** Browse OPDS catalogs — Standard Ebooks, Project
+  Gutenberg, a library's catalog — and open the books they list (PDF,
+  EPUB, text).
+- **Multiple readers.** PDF (PDF.js), plain text, EPUB (epub.js), and web
+  pages in the same window, with font/theme/spacing controls for text.
+- **A shelf that persists.** To Read / Reading / Complete, tags, favorites,
+  recently opened books, and reading-position restore (PDF page, text
+  scroll position, EPUB location).
+- **Offline copies.** Any text, EPUB, or web page can be saved to disk and
+  read without a connection.
+- **Plugins.** A `.py` file in `plugins/` becomes a new search tab (or a
+  one-shot fetch) — no restart, no build step.
+
+Mutuo is intended for content you are authorized to access — your own
+documents, your notes, and open-access material. Torrents are a transport
+for files you control; the app is not a distribution service for
+third-party copyrighted material.
+
+## Quick start
+
+**Windows:** download the installer from the
+[releases page](https://github.com/giangamberi/mutuo/releases), run it,
 launch Mutuo, pick a profile, and read.
 
 **From source:**
 
 1. `pip install -r requirements.txt` (Python 3.10–3.13)
 2. `python desktop.py`, then pick a profile (or create one)
-3. Paste any PDF link in the header, or open the **arXiv**, **Google Books**,
-   **OpenAlex**, or **Gutenberg** tab, search, and click
+3. Open the **Discover** tab and search — it queries your library and
+   every active search tab (arXiv, Google Books, OpenAlex, Gutenberg) in
+   parallel — and click a result. Or paste a PDF link in the header to
+   read a file directly.
 
-That's the whole setup. Close the window and your place is saved; reopen it
-and you're back where you left off.
-
-## ✨ What you can do
-
-- 🔗 **Paste a link** — any `https://…pdf` URL (or `magnet:` URI) in the
-  header becomes a book, streamed page by page.
-- 🔎 **Search open knowledge** — built-in tabs for arXiv papers, Google
-  Books, OpenAlex works, and Project Gutenberg, with covers and one-click
-  reading.
-- 📖 **Read anything** — PDF (PDF.js), plain text, EPUB (epub.js), or web
-  pages, all in the same window, with font/theme/spacing controls for text.
-- 📚 **Build a shelf** — To Read / Reading / Complete, tags, favorites, and
-  reading-position restore (PDF page, text scroll %, EPUB location).
-- 💾 **Save for offline** — any text, EPUB, or web page can be saved to disk
-  and read without a connection.
-- 🔌 **Extend it** — drop a `.py` file in `plugins/` and it becomes a new
-  search tab (or one-shot fetch) — no restart, no build step.
-
-Intended for **content you are authorized to access** — your own PDFs, your
-notes, and open-access material. Torrents are just a transport for files you
-control; this is not a distribution service for third-party copyrighted
-material.
+Your place is saved when the window closes and restored on the next launch.
 
 ## Profiles
 
 A **profile** is a named, self-contained set of your data — your catalog,
 downloads, shelves, reading positions, favorites, and plugin settings. Use
-one per context (e.g. `work`, `personal`) and switch between them without
-touching your other shelf.
+one per context (for example `work` and `personal`) and switch between them
+without affecting the others.
 
 - **Create** one on the profile picker at launch (a name, plus an optional
   password).
-- **Switch** anytime from the **Switch profile** button in the header — the
-  current server stops and a fresh one starts for the chosen profile.
+- **Switch** from the **Switch profile** button in the header — the current
+  server stops and a new one starts for the chosen profile.
 - **Rename** a profile or change its password from **Settings → Edit
   profile…**.
-- **Delete** one from the profile picker (the 🗑 next to its name).
+- **Delete** one from the profile picker (the trash icon next to its name).
 
-Profiles live on this machine only. A profile's optional password is hashed
-with PBKDF2-HMAC-SHA256 (per-profile salt) and gates selecting it — a
-convenience lock, not a security boundary.
+Profiles exist on this machine only. The optional profile password is
+hashed with PBKDF2-HMAC-SHA256 (per-profile salt) and gates selecting the
+profile — a convenience lock, not a security boundary.
 
 ## Where your data lives
 
-Everything mutable is stored in a per-user data folder, separate from the
-app files, so updates never touch your library:
+All mutable data is stored in a per-user data folder, separate from the app
+files, so updates never touch your library:
 
 | Platform    | Data folder |
 |-------------|-------------|
@@ -93,15 +116,16 @@ read-only app files (`static/`, `plugins/`) stay in the install folder.
 ## Privacy
 
 Mutuo is a local app. There is **no account, no telemetry, and no
-analytics** — nothing about what you read is recorded or sent anywhere. The
-only network traffic is the torrent traffic itself and the API calls your
-plugins make to their sources. The server binds to `127.0.0.1` and trusts
-the local user.
+analytics** — nothing about what you read is recorded or sent anywhere.
+Network traffic is limited to the torrents themselves, the API calls your
+plugins make to their sources, and — in the desktop shell — one check at
+startup for a newer release, which stays silent if it cannot reach GitHub.
+The server binds to `127.0.0.1` and trusts the local user.
 
 ## How it works
 
 ```
-Browser (PDF.js)                      FastAPI (app.py)                 libtorrent 2.x (engine thread)
+Front end (PDF.js)                    FastAPI (app.py)                libtorrent 2.x (engine thread)
      |  GET /api/pdf?ih=..&f=0            |                                  |
      |  Range: bytes=0-65535  --------->  |  parse range                     |
      |  (PDF.js header fetch)             |  wait_for_range(0, 65536) ------->  verify pieces 0..N
@@ -110,12 +134,12 @@ Browser (PDF.js)                      FastAPI (app.py)                 libtorren
      |  ... more ranges ...               |                                  |
 ```
 
-- **`torrent_engine.py`** runs one `lt.session` in a daemon thread. Each torrent
-  is stored under `downloads/<info_hash>/`. It polls state every 250 ms,
-  re-asserts piece priorities for whatever ranges are being read, and signals
-  a condition variable when verified bytes become available.
+- **`torrent_engine.py`** runs one `lt.session` in a daemon thread. Each
+  torrent is stored under `downloads/<info_hash>/`. It polls state every
+  250 ms, re-asserts piece priorities for whatever ranges are being read,
+  and signals a condition variable when verified bytes become available.
 - **`app.py`** is a small FastAPI app. `/api/pdf` maps an HTTP range to the
-  torrent pieces it covers, blocks until they're verified, then reads them
+  torrent pieces it covers, blocks until they are verified, then reads them
   from disk and returns a `206`. Everything else PDF.js needs (`200`,
   `416`, `Accept-Ranges`) is handled too. It also serves the readers
   (text/EPUB/HTML proxies), the plugin API, and the profile-scoped
@@ -127,53 +151,57 @@ Browser (PDF.js)                      FastAPI (app.py)                 libtorren
 - **`desktop.py`** is the native shell (pywebview / system WebView2). It
   shows a profile picker, spawns the FastAPI server scoped to
   `profiles/<name>/`, and navigates the same window to the app.
-- **`static/index.html`** is a single-page UI: a rail (Shelf / Favorites /
-  My Shelf / Plugins / Settings), a provider tab bar + file browser, and
-  the readers. No build step, no framework.
+- **`static/index.html`** is a single-page UI: a rail (Library / Favorites
+  / My Shelf / Recent / Catalogs / Plugins / Settings), a provider tab bar
+  + file browser, and the readers. No build step, no framework.
 
-## 📦 Installation
+## Installation
 
-Pick whichever fits — the installer is the easiest; building from source
-gets you the latest code.
+Use the installer for a standard setup; build from source for the latest
+code.
 
-### Option A — Windows installer (easiest)
+### Option A — Windows installer
 
-1. Download **`Mutuo-Setup-0.7.0.exe`** from the
+1. Download the latest **`Mutuo-Setup-*.exe`** (e.g.
+   `Mutuo-Setup-0.8.0.exe`) from the
    [releases](https://github.com/giangamberi/mutuo/releases) page.
 2. Run it — it installs to `Program Files\Mutuo` and creates Start Menu +
    desktop shortcuts.
 3. Launch **Mutuo**, pick (or create) a profile, and start reading.
 
-No Python, no command line. Your data lives in `%APPDATA%\Mutuo`, so
-updates never touch it.
+No Python or command line required. Your data lives in `%APPDATA%\Mutuo`,
+so updates never touch it.
 
 ### Option B — Linux / macOS (portable bundle)
 
-Download the bundle for your platform from the
+Download the latest bundle for your platform from the
 [releases](https://github.com/giangamberi/mutuo/releases) page, unpack it,
 and run the `Mutuo` binary:
 
 ```bash
-# Linux
-tar xzf Mutuo-0.7.0-linux-x86_64.tar.gz
+# Linux  (Mutuo-0.8.0-linux-x86_64.tar.gz)
+tar xzf Mutuo-*-linux-*.tar.gz
 ./Mutuo/Mutuo
 
-# macOS
-unzip Mutuo-0.7.0-macos-arm64.zip
-open dist/Mutuo/Mutuo.app
+# macOS  (Mutuo-0.8.0-macos-arm64.zip — contains Mutuo/Mutuo.app)
+unzip Mutuo-*-macos-*.zip
+open Mutuo/Mutuo.app
 ```
 
-- **Linux** needs the WebKit2GTK runtime for the window: `sudo apt install
-  gir1.2-webkit2-4.1` (Debian/Ubuntu) or `sudo dnf install WebKit2GTK4`
-  (Fedora).
-- **macOS** uses the system WebView — no extra deps. The app is unsigned,
-  so the first launch needs a right-click → Open.
+- **Linux** needs the WebKit2GTK runtime for the window:
+  `sudo apt install gir1.2-webkit2-4.1` (Debian/Ubuntu) or
+  `sudo dnf install WebKit2GTK4` (Fedora).
+- **macOS** uses the system WebView — no extra dependencies. The app is
+  unsigned, so the first launch needs a right-click → Open.
 
 ### Option C — From source
 
 You need **Python 3.10–3.13** (3.14 has no `libtorrent` Windows wheel) and,
 for the desktop window, the **WebView2 runtime** (preinstalled on Windows
-10/11).
+10/11). If it is missing — e.g. on Windows 10 LTSC or a stripped image —
+`desktop.py` exits at startup with a message that links to Microsoft's
+download page, and saves the full report to `startup-error.log` in the
+data directory.
 
 ```bash
 git clone https://github.com/giangamberi/mutuo.git
@@ -243,13 +271,16 @@ It can define:
 
 Each result is a dict: `{"name", "url"}` (a PDF to open), `{"name",
 "magnet"}` (a torrent to track), or `{"name", "path"}` (a local file), with
-an optional `"kind"` (`pdf`/`html`/`text`/`epub`) and `"meta"` subtitle.
-A `CONFIG` list exposes settings (sort, language, …) that the UI renders
-and passes back to `search()`.
+an optional `"kind"` (`pdf`/`html`/`text`/`epub`) and `"meta"` subtitle. A
+`CONFIG` list exposes settings (sort, language, …) that the UI renders and
+passes back to `search()`.
 
 Built-in plugins: `gutenberg.py`, `arxiv.py`, `google_books.py`,
-`openalex.py`. Personal plugins are gitignored and excluded from the
-installer. **Full guide with a complete example: [`plugins/README.md`](plugins/README.md).**
+`openalex.py`. They start active on a fresh profile, so their search tabs
+are ready from the first launch; personal plugins start off. An explicit
+toggle in the Plugins tab always sticks. Personal plugins are gitignored
+and excluded from the installer. **Full guide with a complete example:
+[`plugins/README.md`](plugins/README.md).**
 
 ### Building the installer yourself
 
@@ -271,19 +302,24 @@ Prereqs: PyInstaller in the venv (`pip install pyinstaller`) and Inno Setup
 (`.github/workflows/release.yml`) builds all three platforms and attaches
 them to the release when you push a `v*` tag.
 
-## Test
+## Testing
 
 ```bash
 python e2e_test.py
 ```
 
-- **Test A** (deterministic, no network): verifies the file, then exercises
-  the HTTP layer end-to-end — `200` full, `206` head/tail ranges, `416`
-  invalid range, and the catalog add/list round-trip.
-- **Test B** (best-effort): a real cross-session magnet download over DHT on
-  localhost. Skipped (not failed) if the sandbox blocks DHT.
+- **Test A** (deterministic, no network): verifies the file, then
+  exercises the HTTP layer end-to-end — `200` full, `206` head/tail
+  ranges, `416` invalid range, and the catalog add/list round-trip.
+- **Test C** (deterministic, no network): partial reads — a present range
+  is served immediately while a missing one blocks until the read timeout.
+- **Test D** (deterministic, no network): plugin live search + result cache
+  — a temporary plugin queries a local HTTP stub; a repeated search is
+  served from the cache while a new query and `fresh=1` hit upstream.
+- **Test B** (best-effort): a real cross-session magnet download over DHT
+  on localhost. Skipped (not failed) if the network blocks DHT.
 
-## Design notes & known limits
+## Design notes and known limits
 
 - **Partial downloads are the point.** Only pieces covering the ranges you
   view are verified. Opening a 20 MB PDF typically pulls a few MB before
@@ -311,23 +347,19 @@ right to access it (e.g. your own documents, public-domain works,
 Creative-Commons material). Use it in accordance with the laws that apply to
 you.
 
-## Make it yours
+## Customization
 
 - **Add a provider** for your own collections — a feed URL or a local
   `feed.json`, and it gets its own tab.
-- **Write a plugin** — ~30 lines of Python (`search(query, config)`) and
-  you have a live search tab with covers and settings.
+- **Write a plugin** — about 30 lines of Python
+  (`search(query, config)`) and you have a live search tab with covers and
+  settings.
 - **Take it with you** — the portable bundle is a single folder; copy it to
-  another machine and your reading setup goes with it.
+  another machine and the reading setup goes with it.
 
-Built with FastAPI, libtorrent, and a single-file front end. No database, no
-build step, no framework — just Python and a window.
+Built with FastAPI, libtorrent 2.x, and a single-file front end. No
+database, no framework, no build step.
 
 ## License
 
 [MIT No Attribution](LICENSE) — use it, change it, and share it freely.
-
----
-
-**Ready to read?** Run `python desktop.py` — or grab the
-[Windows installer](#windows-installer) and start your shelf. 📖

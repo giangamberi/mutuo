@@ -11,6 +11,9 @@ app itself only *downloads*, so this is purely fixture code.
   of a 3-piece file and proves the core promise: a present range is served
   immediately, while a missing range blocks and times out (never returns
   garbage). This is the "open a PDF before it's fully downloaded" path.
+- Test D (deterministic, no network): a temporary plugin queries a local HTTP
+  stub through the real plugin_loader; proves the live-search pipeline and the
+  app's result cache (repeat = cached, new query = upstream, fresh=1 = bypass).
 - Test B (best-effort): real magnet download across two sessions on localhost.
   Tolerant of DHT timing; reports but does not fail the suite.
 
@@ -183,6 +186,88 @@ try:
     print(f"C2 missing tail blocks (timed out in {time.monotonic() - t0:.1f}s): OK")
 finally:
     eng_c.stop()
+
+# ---- Test D: plugin live search + result cache (deterministic) -------------
+# A temporary plugin in plugins/ queries a local HTTP server that serves a
+# canned result. Proves the plugin pipeline (loader -> search -> API response)
+# and the result cache: a repeat of the same search must not hit upstream, a
+# different query must, and fresh=1 must bypass the cache.
+import http.server
+import socket
+import threading
+
+stub_hits = [0]
+
+
+class _StubHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        stub_hits[0] += 1
+        body = json.dumps({"results": [{"title": "Stub Book",
+                                        "url": "http://127.0.0.1:9/stub.pdf"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+_sk = socket.socket()
+_sk.bind(("127.0.0.1", 0))
+stub_port = _sk.getsockname()[1]
+_sk.close()
+_stub_srv = http.server.HTTPServer(("127.0.0.1", stub_port), _StubHandler)
+threading.Thread(target=_stub_srv.serve_forever, daemon=True).start()
+
+stub_plugin = os.path.join(BASE, "plugins", "e2e_stub_plugin.py")
+if os.path.exists(stub_plugin):
+    os.remove(stub_plugin)  # stale from a previous crashed run
+open(stub_plugin, "w", encoding="utf-8").write(
+    '"""Temporary e2e plugin (deleted by the test)."""\n'
+    'import json, urllib.request\n'
+    'NAME = "E2E Stub"\nDESCRIPTION = "temporary e2e source"\n'
+    'def search(query, config):\n'
+    f'    with urllib.request.urlopen("http://127.0.0.1:{stub_port}/s", timeout=5) as r:\n'
+    '        data = json.loads(r.read())\n'
+    '    return [{"name": x["title"], "url": x["url"], "kind": "pdf"}\n'
+    '            for x in data.get("results", [])]\n')
+stub_cache = app_module.PROFILE_DIR / "search_cache.json"
+stub_cache_existed = stub_cache.exists()
+try:
+    with TestClient(app_module.app) as client:
+        pid = next(p["id"] for p in client.get("/api/plugins").json()
+                   if p["name"] == "E2E Stub")
+        r1 = client.get(f"/api/plugins/{pid}/search",
+                        params={"query": "alpha"}).json()
+        assert r1["ok"] and [i["name"] for i in r1["items"]] == ["Stub Book"], r1
+        assert not r1.get("cached"), r1
+        h1 = stub_hits[0]
+        r2 = client.get(f"/api/plugins/{pid}/search",
+                        params={"query": "alpha"}).json()
+        assert r2.get("cached") and stub_hits[0] == h1, \
+            "repeat search must be served from the result cache"
+        print("D1 plugin search + cache hit: OK")
+        r3 = client.get(f"/api/plugins/{pid}/search",
+                        params={"query": "beta"}).json()
+        assert stub_hits[0] == h1 + 1, "new query must hit upstream"
+        r4 = client.get(f"/api/plugins/{pid}/search",
+                        params={"query": "alpha", "fresh": "1"}).json()
+        assert not r4.get("cached") and stub_hits[0] == h1 + 2, \
+            "fresh=1 must bypass the cache"
+        print("D2 cache (new query + fresh bypass): OK")
+finally:
+    _stub_srv.shutdown()
+    try:
+        os.remove(stub_plugin)
+    except OSError:
+        pass
+    if not stub_cache_existed:
+        try:
+            stub_cache.unlink()
+        except OSError:
+            pass
 
 # ---- Test B: real magnet download across two sessions (best effort) ---------
 seeder = lt.session()

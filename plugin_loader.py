@@ -153,9 +153,17 @@ def _save_state(state: dict) -> None:
     tmp.replace(STATE_PATH)
 
 
+# The search plugins that ship with the app. They start active so a fresh
+# profile has working search tabs from the first launch; personal plugins
+# start off. An explicit toggle is always persisted by set_active(), so the
+# user's choice always wins over the default.
+DEFAULT_ACTIVE = {"arxiv", "gutenberg", "google_books", "openalex"}
+
+
 def get_state(pid: str) -> dict:
     s = load_state().get(pid, {})
-    return {"active": bool(s.get("active", False)), "config": dict(s.get("config", {}))}
+    return {"active": bool(s.get("active", pid in DEFAULT_ACTIVE)),
+            "config": dict(s.get("config", {}))}
 
 
 def set_active(pid: str, active: bool) -> None:

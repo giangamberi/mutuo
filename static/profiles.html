@@ -20,6 +20,8 @@
   .profile:hover { border-color:var(--acc); }
   .profile .name { flex:1; font-size:15px; }
   .profile .badge { font-size:11px; color:var(--dim); border:1px solid var(--border); border-radius:10px; padding:2px 8px; white-space:nowrap; }
+  .profile .badge.acc { color:var(--acc); border-color:var(--acc); }
+  .ver { color:var(--dim); font-size:11px; margin:14px 0 0; text-align:center; }
   .profile .del { background:none; border:none; color:var(--dim); cursor:pointer; font-size:13px; padding:2px 8px; border-radius:5px; }
   .profile .del:hover { color:var(--danger-fg); }
   .profile .del.armed { color:var(--danger-fg); font-weight:600; }
@@ -63,6 +65,7 @@
   </div>
   <div class="err" id="err"></div>
   <div class="status" id="status"></div>
+  <p class="ver" id="ver"></p>
 </div>
 <script>
 const api = () => window.pywebview.api;
@@ -84,6 +87,12 @@ function render() {
     name.className = 'name';
     name.textContent = p.name;
     row.appendChild(name);
+    if (p.last_used) {
+      const b = document.createElement('span');
+      b.className = 'badge acc';
+      b.textContent = 'last used';
+      row.appendChild(b);
+    }
     if (p.has_password) {
       const b = document.createElement('span');
       b.className = 'badge';
@@ -178,7 +187,13 @@ document.getElementById('np-create').onclick = async () => {
 
 // pywebview 5.x populates window.pywebview.api synchronously (no initialize()
 // promise) and fires 'pywebviewready'. Use whichever is already available.
-function init() { refresh(); }
+function init() {
+  const ver = document.getElementById('ver');
+  if (ver && api().version) {
+    try { ver.textContent = 'Mutuo ' + api().version(); } catch (e) {}
+  }
+  refresh();
+}
 if (window.pywebview && window.pywebview.api) {
   init();
 } else {

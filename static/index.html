@@ -1065,7 +1065,19 @@
   <h1>Mutuo</h1>
   <input id="magnet" placeholder="Paste a link to a book (PDF, magnet, …)">
   <button onclick="addMagnet()">Add</button>
-  <div id="rail"></div>
+  <!-- static default rail so the header is complete from frame one;
+       renderRail() rebuilds it (with click handlers + any saved order) on
+       the first refresh. Matches the RAIL_TABS defaults: view 'shelf',
+       tabPosition 'top' (icon + label), default order. -->
+  <div id="rail">
+    <button type="button" class="active" title="Library — browse providers"><span class="rail-ic">📚</span><span class="rail-lb">Library</span></button>
+    <button type="button" title="Favorites — your starred documents"><span class="rail-ic">★</span><span class="rail-lb">Favorites</span></button>
+    <button type="button" title="My Shelf — your books: to read, in progress &amp; complete"><span class="rail-ic">📖</span><span class="rail-lb">My Shelf</span></button>
+    <button type="button" title="Recent — books you opened lately"><span class="rail-ic">🕘</span><span class="rail-lb">Recent</span></button>
+    <button type="button" title="Catalogs — browse OPDS book catalogs"><span class="rail-ic">📡</span><span class="rail-lb">Catalogs</span></button>
+    <button type="button" title="Plugins — manage custom sources"><span class="rail-ic">🧩</span><span class="rail-lb">Plugins</span></button>
+    <button type="button" title="Settings — reader, display, providers &amp; plugins"><span class="rail-ic">⚙</span><span class="rail-lb">Settings</span></button>
+  </div>
   <div class="grow"></div>
   <span id="hdrstat" style="font-size:calc(12px * var(--app-text-scale));color:var(--dim)"></span>
   <button id="switch-profile-btn" type="button" title="Switch profile" style="display:none">Switch profile</button>
@@ -1162,7 +1174,35 @@
 <!-- epub.js + JSZip (its zip dependency) — bundled locally, no CDN -->
 <script src="/static/epubjs/jszip.min.js"></script>
 <script src="/static/epubjs/epub.min.js"></script>
+<script>
+// Per-profile display settings: the module script below reads display
+// preferences at top level, so the profile name must be known before it runs.
+// The server is already up (localhost, ~ms), so one synchronous fetch is
+// cheap enough here.
+(function () {
+  var name = "default";
+  try {
+    var x = new XMLHttpRequest();
+    x.open("GET", "/api/profile", false);
+    x.send();
+    if (x.status === 200) name = (JSON.parse(x.responseText) || {}).name || "default";
+  } catch (e) {}
+  window.PTR_PROFILE = name;
+})();
+</script>
 <script type="module">
+// Display preferences are per-profile: every profile is served from the same
+// origin, so a bare localStorage key would leak one profile's reader/display
+// setup into every other. Keys are namespaced by profile; values written
+// before namespacing existed are read as a one-time fallback.
+const PROFILE_NAME = window.PTR_PROFILE || 'default';
+function lsGet(k) {
+  let v = localStorage.getItem('ptr:' + PROFILE_NAME + ':' + k);
+  if (v === null) v = localStorage.getItem(k); // pre-namespaced value
+  return v;
+}
+function lsSet(k, v) { localStorage.setItem('ptr:' + PROFILE_NAME + ':' + k, String(v)); }
+
 let selected = null; // info_hash of the torrent the user picked
 let waitTimer = null; // retry timer for the "waiting on the swarm" page
 let activeProvider = 'local'; // which provider tab the list shows
@@ -1182,13 +1222,13 @@ let epubRendition = null; // the book's rendition (display/themes live here)
 let epubLoc = null; // current EPUB location (updated on every page turn)
 let plugins = []; // [{id, name, description}] — custom behaviours
 let page = 1; // current page of the (paginated) list
-let perPage = parseInt(localStorage.getItem('per-page'), 10) || 25; // items per page (0 = all)
+let perPage = parseInt(lsGet('per-page'), 10) || 25; // items per page (0 = all)
 // how the list renders: 'catalogue' (grid of cover cards) or 'list' (compact
 // rows). Two independent settings: one for when no book is open (full-width
 // list, default catalogue) and one for when a book is open (narrow sidebar,
 // default list). Persisted; applied as a class on #catalog.
-let listViewNoBook = localStorage.getItem('list-view-no-book') || 'catalogue';
-let listViewBook = localStorage.getItem('list-view-book') || 'list';
+let listViewNoBook = lsGet('list-view-no-book') || 'catalogue';
+let listViewBook = lsGet('list-view-book') || 'list';
 // live plugin provider: results are fetched on demand (not from the catalog).
 // Each live provider keeps its own last search (query + results) in liveCache,
 // so switching tabs restores that provider's results instead of going blank.
@@ -1211,6 +1251,7 @@ let localFilters = { author:'', subject:'', keywords:'', minPages:'', maxPages:'
 // refresh, not on every tick.
 let catalogData = []; // /api/catalog (full refresh only)
 let directPdfs = []; // /api/pdfs (full refresh only)
+let engineInfo = { dht_nodes: 0 }; // /api/engine (session-level stats)
 let recent = []; // /api/recent (full refresh only)
 let settledTorrents = new Map(); // ih -> entry, for settled torrents
 let polling = false; // guard against overlapping ticks
@@ -1298,7 +1339,7 @@ async function refresh() {
     // All 13 registries are independent — fetch them concurrently. Sequential
     // awaits made every button press pay 13 server round-trips back to back.
     const [torrents, catalog, provs, pdfs, plug, favs, shel, tags,
-           texts, epubs, files, cats, rec] = await Promise.all([
+           texts, epubs, files, cats, rec, eng] = await Promise.all([
       j('/api/torrents?files=0').then(r => r.json()),
       j('/api/catalog').then(r => r.json()),
       j('/api/providers').then(r => r.json()),
@@ -1312,6 +1353,7 @@ async function refresh() {
       j('/api/files').then(r => r.json()),
       j('/api/opds/catalogs').then(r => r.json()),
       j('/api/recent').then(r => r.json()),
+      j('/api/engine').then(r => r.json()),
     ]);
     rebuildSettled(torrents);
     catalogData = catalog;
@@ -1327,10 +1369,13 @@ async function refresh() {
     savedFiles = files;
     opdsCatalogs = cats;
     recent = rec;
+    engineInfo = eng;
     dataLoaded = true;
     serverFails = 0; serverBanner();
     renderAll(torrents);
-    maybeResumeOnLaunch(); // once per page load: reopen the last book read
+    // defer: let the list paint first, then reopen the last book (a large
+    // auto-resumed PDF used to hold the whole first paint)
+    setTimeout(maybeResumeOnLaunch, 500);
     fetchLocalCovers(); // fire-and-forget: covers appear a moment later
   } catch (e) { serverFails++; serverBanner(); /* server still starting */ }
 }
@@ -1574,9 +1619,15 @@ function renderShelf(torrents, directPdfs, catalog, byMagnet, provOf) {
         : `No items in ${provName} yet — sync its feed from the ⋯ menu on the tab.`;
       el.appendChild(e);
     }
+    // DHT 0 = the routing table never filled (cold start, or this network
+    // blocks DHT) — the usual reason magnet-only torrents sit at 0 peers.
+    const dhtHint = engineInfo.dht_nodes === 0 ? ' · DHT: 0 nodes' : '';
     document.getElementById('hdrstat').textContent =
-      shown ? `${shown} item(s) in ${provName}`
-            : (q ? 'no matches' : 'nothing here — drop a .torrent or .pdf, or sync the provider feed');
+      (shown ? `${shown} item(s) in ${provName}`
+             : (q ? 'no matches' : 'nothing here — drop a .torrent or .pdf, or sync the provider feed')) + dhtHint;
+    document.getElementById('hdrstat').title = dhtHint
+      ? 'The DHT routing table is empty: peer discovery for magnet-only torrents may be blocked by the network. Trackers or known peers in the magnet help.'
+      : '';
     document.getElementById('count').textContent = q ? `${shown} match` : '';
     updatePagination(pages);
 }
@@ -1681,7 +1732,7 @@ document.getElementById('filters-modal').addEventListener('click', (e) => {
 document.getElementById('sort').addEventListener('change', () => { page = 1; refresh(); });
 document.getElementById('perpage').addEventListener('change', (e) => {
   perPage = e.target.value === 'all' ? 0 : parseInt(e.target.value, 10);
-  localStorage.setItem('per-page', String(perPage));
+  lsSet('per-page', String(perPage));
   page = 1;
   refresh();
 });
@@ -1893,7 +1944,8 @@ function renderLiveProvider(prov, directPdfs) {
       <button type="button" class="fav${liveIsFav ? ' on' : ''}" data-favkey="${esc(liveFavKey)}" data-favtype="live" data-favname="${esc(it.name)}" data-favurl="${esc(it.url || '')}" data-favmagnet="${esc(it.magnet || '')}" data-favkind="${esc(kind)}" data-favprovider="${esc(prov.id)}" title="${liveIsFav ? 'Remove from favorites' : 'Add to favorites'}">${liveIsFav ? '★' : '☆'}</button>`;
     el.appendChild(item);
   }
-  document.getElementById('hdrstat').textContent = `${liveResults.length} result(s) in ${prov.name}`;
+  document.getElementById('hdrstat').textContent =
+    `${liveResults.length} result(s) in ${prov.name}` + (st.cached ? ' (cached)' : '');
   updatePagination(pages);
 }
 
@@ -1928,6 +1980,7 @@ function runLiveSearch() {
       const cur = liveCache[provId];
       if (!cur || cur.seq !== seq) return; // superseded by a newer search
       cur.items = data.items || [];
+      cur.cached = !!data.cached; // server served it from its result cache
       cur.loading = false;
       refresh();
       // two-stage providers (e.g. Internet Archive) return items without a URL
@@ -2041,7 +2094,7 @@ function fetchCovers(cur, provId, seq) {
   const aside = document.querySelector('aside');
   const rz = document.getElementById('resizer');
   const MIN = 200, MAX = 600, KEY = 'sidebar-width';
-  const saved = parseInt(localStorage.getItem(KEY), 10);
+  const saved = parseInt(lsGet(KEY), 10);
   if (saved >= MIN && saved <= MAX) aside.style.width = saved + 'px';
   let startX = 0, startW = 0, dragging = false;
   rz.addEventListener('pointerdown', (e) => {
@@ -2062,13 +2115,13 @@ function fetchCovers(cur, provId, seq) {
     dragging = false;
     try { rz.releasePointerCapture(e.pointerId); } catch {}
     rz.classList.remove('dragging');
-    localStorage.setItem(KEY, aside.style.width);
+    lsSet(KEY, aside.style.width);
   };
   rz.addEventListener('pointerup', end);
   rz.addEventListener('pointercancel', end);
   rz.addEventListener('dblclick', () => {
     aside.style.width = '320px';
-    localStorage.setItem(KEY, '320');
+    lsSet(KEY, '320');
   });
 })();
 
@@ -2082,7 +2135,7 @@ function fetchCovers(cur, provId, seq) {
   function setMinimized(m, persist = true) {
     aside.classList.toggle('minimized', m);
     restore.style.display = m ? '' : 'none';
-    if (persist) localStorage.setItem(KEY, m ? '1' : '0');
+    if (persist) lsSet(KEY, m ? '1' : '0');
   }
   btn.addEventListener('click', () => setMinimized(true));
   restore.addEventListener('click', () => setMinimized(false));
@@ -2117,7 +2170,7 @@ const RAIL_TABS = [
 // valid if tabs are added/removed. Returns the default order when unset.
 function railOrder() {
   let saved = [];
-  try { saved = JSON.parse(localStorage.getItem('railOrder') || '[]'); } catch { saved = []; }
+  try { saved = JSON.parse(lsGet('railOrder') || '[]'); } catch { saved = []; }
   if (!Array.isArray(saved)) saved = [];
   const known = RAIL_TABS.map(t => t.key);
   const order = saved.filter(k => known.includes(k));
@@ -2846,7 +2899,7 @@ let resumeAttempted = false;
 function maybeResumeOnLaunch() {
   if (resumeAttempted) return;
   resumeAttempted = true;
-  if (localStorage.getItem('resume-on-launch') === '0') return;
+  if (lsGet('resume-on-launch') === '0') return;
   if (openShelfKey) return; // a book is already open
   const byKey = Object.fromEntries(shelf.map(s => [s.key, s]));
   // recent entries opened from the Library carry no shelf_key — derive it
@@ -3656,11 +3709,46 @@ function markActive() {
 }
 
 function stopPdfFrame() {
+  clearPdfLoadWatch(); // any pending slow-load overlay dies with the frame
   // blank the src too: a hidden/abandoned viewer would otherwise keep
   // fetching its (possibly swarm-blocked) ranges for a book the user
   // has moved on from
   const frame = document.getElementById('pdf-frame');
   if (frame.src && frame.src !== 'about:blank') frame.src = 'about:blank';
+}
+
+// Slow-load indicator for direct PDFs. The torrent path gets the book-loading
+// overlay; direct PDFs had none, so a large PDF opened silently for several
+// seconds. The overlay appears only if the viewer hasn't rendered page one
+// within 300 ms (small PDFs never flash it), and hides the moment PDF.js
+// reports a page count — same-origin viewer, so we can read it directly.
+let pdfSlowTimer = null, pdfWatchTimer = null, pdfFallbackTimer = null;
+function clearPdfLoadWatch() {
+  if (pdfSlowTimer) { clearTimeout(pdfSlowTimer); pdfSlowTimer = null; }
+  if (pdfWatchTimer) { clearInterval(pdfWatchTimer); pdfWatchTimer = null; }
+  if (pdfFallbackTimer) { clearTimeout(pdfFallbackTimer); pdfFallbackTimer = null; }
+  const el = document.getElementById('loading');
+  if (el.dataset.pdfWatch) { delete el.dataset.pdfWatch; el.style.display = 'none'; }
+}
+function armPdfLoadWatch(name) {
+  clearPdfLoadWatch();
+  const frame = document.getElementById('pdf-frame');
+  const check = () => {
+    try {
+      const v = frame.contentWindow && frame.contentWindow.PDFViewerApplication;
+      if (v && v.pdfViewer && (v.pdfViewer.numPages || 0) > 0) clearPdfLoadWatch();
+    } catch (e) { /* viewer not up yet */ }
+  };
+  pdfSlowTimer = setTimeout(() => {
+    const el = document.getElementById('loading');
+    el.dataset.pdfWatch = '1';
+    el.innerHTML = `<div class="spin"></div>
+      <h2>${esc(name || 'PDF')}</h2>
+      <div class="sub">Loading the PDF — large files can take a moment.</div>`;
+    el.style.display = '';
+  }, 300);
+  pdfWatchTimer = setInterval(check, 200);
+  pdfFallbackTimer = setTimeout(clearPdfLoadWatch, 20000); // hard bound
 }
 
 function hideLoading() {
@@ -4182,19 +4270,20 @@ function openDirectPdf(id, name, size, key) {
   const pos = key ? shelfPos(key) : null;
   const pageHash = (pos && pos.page > 1) ? `#page=${pos.page}` : '';
   frame.src = `/static/pdfjs-dist/web/viewer.html?file=${encodeURIComponent(`/api/pdf/direct?pid=${id}`)}${pageHash}`;
+  armPdfLoadWatch(name); // overlay if the first page is slow to render
 }
 
-// open a direct PDF from the sidebar (look up its size for the status line)
-async function openDirectPdfById(id, name, key) {
+// open a direct PDF from the sidebar (the size comes from the last refresh —
+// /api/pdfs is fetched every tick, so no extra round trip here)
+function openDirectPdfById(id, name, key) {
   selected = 'pdf:' + id;
   markActive();
-  let size = 0;
-  try { size = (await j('/api/pdfs').then(r => r.json())).find(p => p.id === id)?.size || 0; } catch {}
-  openDirectPdf(id, name, size, key);
+  const p = directPdfs.find(x => x.id === id) || {};
+  openDirectPdf(id, name, p.size || 0, key);
 }
 
 // ---- text reader: font size (persisted across sessions) ----
-let textFontSize = Number(localStorage.getItem('textFontSize')) || 16;
+let textFontSize = Number(lsGet('textFontSize')) || 16;
 function applyTextFontSize() {
   const pre = document.getElementById('text-content');
   if (pre) pre.style.fontSize = textFontSize + 'px';
@@ -4203,7 +4292,7 @@ function applyTextFontSize() {
 }
 function changeTextFontSize(delta) {
   textFontSize = Math.max(10, Math.min(32, textFontSize + delta));
-  localStorage.setItem('textFontSize', String(textFontSize));
+  lsSet('textFontSize', String(textFontSize));
   applyTextFontSize();
 }
 document.getElementById('font-dec').addEventListener('click', () => changeTextFontSize(-1));
@@ -4216,7 +4305,7 @@ const FONT_FAMILIES = {
   sans: "system-ui,-apple-system,'Segoe UI',sans-serif",
   mono: "'Cascadia Code',Consolas,'SF Mono',Menlo,monospace"
 };
-let textFontFamily = localStorage.getItem('textFontFamily') || 'serif';
+let textFontFamily = lsGet('textFontFamily') || 'serif';
 function applyTextFontFamily() {
   const pre = document.getElementById('text-content');
   if (pre) pre.style.fontFamily = FONT_FAMILIES[textFontFamily] || FONT_FAMILIES.serif;
@@ -4225,14 +4314,14 @@ function applyTextFontFamily() {
 }
 document.getElementById('font-family').addEventListener('change', (e) => {
   textFontFamily = e.target.value;
-  localStorage.setItem('textFontFamily', textFontFamily);
+  lsSet('textFontFamily', textFontFamily);
   applyTextFontFamily();
 });
 applyTextFontFamily();
 
 // app theme (persisted) — dark is the default; light/sepia add a class to
 // <body>, which re-themes the whole app chrome via the CSS variable palettes
-let appTheme = localStorage.getItem('appTheme') || 'dark';
+let appTheme = lsGet('appTheme') || 'dark';
 function applyAppTheme() {
   document.body.classList.remove('theme-light', 'theme-sepia');
   if (appTheme !== 'dark') document.body.classList.add('theme-' + appTheme);
@@ -4241,7 +4330,7 @@ applyAppTheme();
 
 // reader theme (persisted) — independent of the app theme; light/sepia add a
 // class to #text-viewer, which overrides the reader-scoped colour variables
-let textTheme = localStorage.getItem('textTheme') || 'dark';
+let textTheme = lsGet('textTheme') || 'dark';
 function applyTextTheme() {
   const viewer = document.getElementById('text-viewer');
   viewer.classList.remove('theme-light', 'theme-sepia');
@@ -4251,8 +4340,8 @@ applyTextTheme();
 
 // app UI size (persisted) — scales the app chrome's text and icons via the
 // --app-text-scale / --app-icon-scale variables (independent of the reader)
-let appTextScale = parseFloat(localStorage.getItem('appTextScale')) || 1;
-let appIconScale = parseFloat(localStorage.getItem('appIconScale')) || 1;
+let appTextScale = parseFloat(lsGet('appTextScale')) || 1;
+let appIconScale = parseFloat(lsGet('appIconScale')) || 1;
 function applyAppSize() {
   document.documentElement.style.setProperty('--app-text-scale', appTextScale);
   document.documentElement.style.setProperty('--app-icon-scale', appIconScale);
@@ -4262,7 +4351,7 @@ applyAppSize();
 // tab position (persisted) — where the main-tab rail sits: 'top' (a horizontal
 // bar above the list, the default) or 'left' (a vertical icon strip). Applied
 // as a data attr on <aside>; the CSS switches the flex direction + borders.
-let tabPosition = localStorage.getItem('tabPosition') || 'top';
+let tabPosition = lsGet('tabPosition') || 'top';
 function applyTabPosition() {
   const rail = document.getElementById('rail');
   if (!rail) return;
@@ -4282,7 +4371,7 @@ applyTabPosition();
 
 // line spacing (persisted) — line-height on the <pre>
 const LINE_SPACING = { compact: 1.4, normal: 1.7, relaxed: 2.0 };
-let textSpacing = localStorage.getItem('textSpacing') || 'normal';
+let textSpacing = lsGet('textSpacing') || 'normal';
 function applyTextSpacing() {
   const pre = document.getElementById('text-content');
   if (pre) pre.style.lineHeight = LINE_SPACING[textSpacing] || LINE_SPACING.normal;
@@ -4291,14 +4380,14 @@ function applyTextSpacing() {
 }
 document.getElementById('text-spacing').addEventListener('change', (e) => {
   textSpacing = e.target.value;
-  localStorage.setItem('textSpacing', textSpacing);
+  lsSet('textSpacing', textSpacing);
   applyTextSpacing();
 });
 applyTextSpacing();
 
 // text width (persisted) — max-width of the reading column
 const TEXT_WIDTHS = { narrow: 560, normal: 720, wide: 960 };
-let textWidth = localStorage.getItem('textWidth') || 'normal';
+let textWidth = lsGet('textWidth') || 'normal';
 function applyTextWidth() {
   const pre = document.getElementById('text-content');
   if (pre) pre.style.maxWidth = (TEXT_WIDTHS[textWidth] || TEXT_WIDTHS.normal) + 'px';
@@ -4307,13 +4396,13 @@ function applyTextWidth() {
 }
 document.getElementById('text-width').addEventListener('change', (e) => {
   textWidth = e.target.value;
-  localStorage.setItem('textWidth', textWidth);
+  lsSet('textWidth', textWidth);
   applyTextWidth();
 });
 applyTextWidth();
 
 // text alignment (persisted) — text-align on the <pre>
-let textAlign = localStorage.getItem('textAlign') || 'left';
+let textAlign = lsGet('textAlign') || 'left';
 function applyTextAlign() {
   const pre = document.getElementById('text-content');
   if (pre) pre.style.textAlign = textAlign;
@@ -4322,7 +4411,7 @@ function applyTextAlign() {
 }
 document.getElementById('text-align').addEventListener('change', (e) => {
   textAlign = e.target.value;
-  localStorage.setItem('textAlign', textAlign);
+  lsSet('textAlign', textAlign);
   applyTextAlign();
 });
 applyTextAlign();
@@ -5831,7 +5920,7 @@ function renderSettingsView() {
     cfg: [textFontSize, textFontFamily, textTheme, textSpacing, textWidth, textAlign,
       appTheme, Math.round(appTextScale * 100), Math.round(appIconScale * 100),
       perPage, tabPosition, listViewNoBook, listViewBook,
-      localStorage.getItem('resume-on-launch'), railOrder().join(',')],
+      lsGet('resume-on-launch'), railOrder().join(',')],
     provs: providers.map(p => [p.id, p.name, !!p.plugin, !!p.enabled, p.feed || '', p.description || '']),
     plugs: plugins.map(p => [p.id, p.name, !!p.active, (p.config_schema || []).length, p.description || ''])
   });
@@ -5864,14 +5953,19 @@ function renderSettingsView() {
   const prof = section('Profile');
   prof.insertAdjacentHTML('beforeend', `
     <div class="settings-row"><label>Active profile</label><span id="set-profile-name" style="font-size:calc(13px * var(--app-text-scale))">…</span></div>
+    <div class="settings-row"><label>Version</label><span id="set-version" style="font-size:calc(13px * var(--app-text-scale))">…</span></div>
     <div class="settings-row"><label>&nbsp;</label>
       <button id="set-profile-edit" style="display:none">Edit profile…</button>
       <button id="set-profile-switch" style="display:none">Switch profile…</button>
+      <button id="set-profile-open" style="display:none">Open profile folder</button>
+      <button id="set-check-updates" style="display:none">Check for updates</button>
     </div>
   `);
   j('/api/profile').then(r => r.json()).then(d => {
     const n = document.getElementById('set-profile-name');
     if (n) n.textContent = (d.name || 'default') + (d.has_password ? '  🔒' : '');
+    const v = document.getElementById('set-version');
+    if (v) v.textContent = d.version || '?';
   }).catch(() => {});
   // rename / password management needs the desktop shell (it owns the server
   // lifecycle); in a plain browser only the name is shown.
@@ -5879,12 +5973,57 @@ function renderSettingsView() {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.switch_profile) {
       const sb = document.getElementById('set-profile-switch');
       const eb = document.getElementById('set-profile-edit');
+      const ob = document.getElementById('set-profile-open');
+      const ub = document.getElementById('set-check-updates');
       if (sb) sb.style.display = '';
       if (eb) eb.style.display = '';
+      if (ob) ob.style.display = '';
+      if (ub) ub.style.display = '';
     }
   };
   if (window.pywebview && window.pywebview.api) showProfileBtns();
   else window.addEventListener('pywebviewready', showProfileBtns, { once: true });
+
+  // ---- Storage (server) ----
+  // downloads/ grows as books are read; show where the space goes and let a
+  // torrent's data be deleted (its entry stays in the catalog, re-readable)
+  const storageSec = section('Storage');
+  storageSec.insertAdjacentHTML('beforeend',
+    '<div class="settings-row"><label>Downloads</label><span id="set-store-total" style="font-size:calc(13px * var(--app-text-scale))">…</span></div>');
+  const cacheRow = document.createElement('div');
+  cacheRow.className = 'settings-row';
+  cacheRow.innerHTML = '<label>Search caches</label><button id="set-clear-cache">Clear search cache</button>';
+  storageSec.appendChild(cacheRow);
+  cacheRow.querySelector('button').addEventListener('click', async () => {
+    const r = await j('/api/cache', { method: 'DELETE' });
+    const d = await r.json().catch(() => ({}));
+    notify(d.ok ? 'Search cache cleared.' : 'Could not clear the search cache.', d.ok ? 'ok' : 'err');
+  });
+  const storeList = document.createElement('div');
+  storeList.id = 'set-store-list';
+  storageSec.appendChild(storeList);
+  j('/api/storage').then(r => r.json()).then(d => {
+    const tot = document.getElementById('set-store-total');
+    if (!tot) return; // left the settings view while the fetch was in flight
+    tot.textContent = `${fmtSize(d.total_downloaded)} of ${fmtSize(d.total_size)} in ${d.torrents.length} torrent(s) · ${fmtSize(d.other)} saved documents`;
+    const list = document.getElementById('set-store-list');
+    list.innerHTML = '';
+    if (!d.torrents.length) {
+      list.insertAdjacentHTML('beforeend',
+        '<div class="settings-row"><label>No tracked torrents.</label><span></span></div>');
+      return;
+    }
+    for (const t of d.torrents) {
+      const row = document.createElement('div');
+      row.className = 'settings-row';
+      row.innerHTML = `<label>${esc(t.name || t.ih)}</label>
+        <span style="font-size:calc(12px * var(--app-text-scale))">${fmtSize(t.done)} / ${fmtSize(t.total)} · ${esc(t.state)}</span>
+        <button id="set-store-del-${t.ih}">Delete data</button>`;
+      list.appendChild(row);
+      row.querySelector('button').addEventListener('click',
+        () => doTorrentAction(t.ih, 'remove-del'));
+    }
+  }).catch(() => {});
 
   // ---- Text reader (localStorage) ----
   const reader = section('Text reader');
@@ -5946,7 +6085,7 @@ function renderSettingsView() {
       <option value="catalogue"${listViewBook === 'catalogue' ? ' selected' : ''}>Catalogue (cover grid)</option>
       <option value="list"${listViewBook === 'list' ? ' selected' : ''}>List (compact rows)</option>
     </select></div>
-    <div class="settings-row"><label>Resume on launch</label><label class="chk"><input type="checkbox" id="set-resume-launch"${localStorage.getItem('resume-on-launch') !== '0' ? ' checked' : ''}> Reopen the last book you were reading</label></div>
+    <div class="settings-row"><label>Resume on launch</label><label class="chk"><input type="checkbox" id="set-resume-launch"${lsGet('resume-on-launch') !== '0' ? ' checked' : ''}> Reopen the last book you were reading</label></div>
   `);
 
   // ---- Tab order (localStorage) ----
@@ -6019,6 +6158,21 @@ function renderSettingsView() {
   }
 }
 
+// check the GitHub releases API for a newer version (desktop shell only);
+// module-level so the delegated settings listener can call it
+async function doCheckUpdates() {
+  const api = window.pywebview && window.pywebview.api;
+  if (!api) return;
+  const r = await api.check_updates();
+  if (!r.ok) { notify('Update check failed — is the network available?', 'err'); return; }
+  if (r.newer) {
+    notify(`Version ${r.latest} is available (you have ${r.current}). Opening the download page.`);
+    window.open(r.url, '_blank');
+  } else {
+    notify(`You are on the latest version (${r.current}).`);
+  }
+}
+
 // settings view: delegated handlers, attached ONCE (no-op unless view ===
 // 'settings'). Using delegation on #catalog (which persists across re-renders)
 // avoids stacking a new listener on every 4s re-render.
@@ -6036,21 +6190,28 @@ function renderSettingsView() {
       return;
     }
     if (t.closest('#set-profile-edit')) { openProfileModal(); return; }
+    if (t.closest('#set-profile-open')) {
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.open_profile_folder) {
+        window.pywebview.api.open_profile_folder();
+      }
+      return;
+    }
+    if (t.closest('#set-check-updates')) { doCheckUpdates(); return; }
     const tabUp = t.closest('button[data-tab-up]');
     if (tabUp) {
       const order = railOrder();
       const i = order.indexOf(tabUp.dataset.tabUp);
-      if (i > 0) { [order[i - 1], order[i]] = [order[i], order[i - 1]]; localStorage.setItem('railOrder', JSON.stringify(order)); renderRail(); refresh(); }
+      if (i > 0) { [order[i - 1], order[i]] = [order[i], order[i - 1]]; lsSet('railOrder', JSON.stringify(order)); renderRail(); refresh(); }
       return;
     }
     const tabDown = t.closest('button[data-tab-down]');
     if (tabDown) {
       const order = railOrder();
       const i = order.indexOf(tabDown.dataset.tabDown);
-      if (i >= 0 && i < order.length - 1) { [order[i + 1], order[i]] = [order[i], order[i + 1]]; localStorage.setItem('railOrder', JSON.stringify(order)); renderRail(); refresh(); }
+      if (i >= 0 && i < order.length - 1) { [order[i + 1], order[i]] = [order[i], order[i + 1]]; lsSet('railOrder', JSON.stringify(order)); renderRail(); refresh(); }
       return;
     }
-    if (t.closest('#set-taborder-reset')) { localStorage.removeItem('railOrder'); renderRail(); refresh(); return; }
+    if (t.closest('#set-taborder-reset')) { localStorage.removeItem('ptr:' + PROFILE_NAME + ':railOrder'); renderRail(); refresh(); return; }
     const provSync = t.closest('button[data-prov-sync]');
     if (provSync) { syncProvider(provSync.dataset.provSync); return; }
     const provRemove = t.closest('button[data-prov-remove]');
@@ -6063,17 +6224,17 @@ function renderSettingsView() {
   el.addEventListener('change', (e) => {
     if (view !== 'settings') return;
     const t = e.target;
-    if (t.id === 'set-fontfamily') { textFontFamily = t.value; localStorage.setItem('textFontFamily', textFontFamily); applyTextFontFamily(); return; }
-    if (t.id === 'set-theme') { textTheme = t.value; localStorage.setItem('textTheme', textTheme); applyTextTheme(); return; }
-    if (t.id === 'set-app-theme') { appTheme = t.value; localStorage.setItem('appTheme', appTheme); applyAppTheme(); return; }
-    if (t.id === 'set-spacing') { textSpacing = t.value; localStorage.setItem('textSpacing', textSpacing); applyTextSpacing(); return; }
-    if (t.id === 'set-width') { textWidth = t.value; localStorage.setItem('textWidth', textWidth); applyTextWidth(); return; }
-    if (t.id === 'set-align') { textAlign = t.value; localStorage.setItem('textAlign', textAlign); applyTextAlign(); return; }
-    if (t.id === 'set-perpage') { perPage = t.value === 'all' ? 0 : parseInt(t.value, 10); localStorage.setItem('per-page', String(perPage)); page = 1; refresh(); return; }
-    if (t.id === 'set-tabpos') { tabPosition = t.value; localStorage.setItem('tabPosition', tabPosition); applyTabPosition(); renderRail(); return; }
-    if (t.id === 'set-listview-nobook') { listViewNoBook = t.value; localStorage.setItem('list-view-no-book', listViewNoBook); applyListView(); layoutCatalogueActions(); return; }
-    if (t.id === 'set-listview-book') { listViewBook = t.value; localStorage.setItem('list-view-book', listViewBook); applyListView(); layoutCatalogueActions(); return; }
-    if (t.id === 'set-resume-launch') { localStorage.setItem('resume-on-launch', t.checked ? '1' : '0'); return; }
+    if (t.id === 'set-fontfamily') { textFontFamily = t.value; lsSet('textFontFamily', textFontFamily); applyTextFontFamily(); return; }
+    if (t.id === 'set-theme') { textTheme = t.value; lsSet('textTheme', textTheme); applyTextTheme(); return; }
+    if (t.id === 'set-app-theme') { appTheme = t.value; lsSet('appTheme', appTheme); applyAppTheme(); return; }
+    if (t.id === 'set-spacing') { textSpacing = t.value; lsSet('textSpacing', textSpacing); applyTextSpacing(); return; }
+    if (t.id === 'set-width') { textWidth = t.value; lsSet('textWidth', textWidth); applyTextWidth(); return; }
+    if (t.id === 'set-align') { textAlign = t.value; lsSet('textAlign', textAlign); applyTextAlign(); return; }
+    if (t.id === 'set-perpage') { perPage = t.value === 'all' ? 0 : parseInt(t.value, 10); lsSet('per-page', String(perPage)); page = 1; refresh(); return; }
+    if (t.id === 'set-tabpos') { tabPosition = t.value; lsSet('tabPosition', tabPosition); applyTabPosition(); renderRail(); return; }
+    if (t.id === 'set-listview-nobook') { listViewNoBook = t.value; lsSet('list-view-no-book', listViewNoBook); applyListView(); layoutCatalogueActions(); return; }
+    if (t.id === 'set-listview-book') { listViewBook = t.value; lsSet('list-view-book', listViewBook); applyListView(); layoutCatalogueActions(); return; }
+    if (t.id === 'set-resume-launch') { lsSet('resume-on-launch', t.checked ? '1' : '0'); return; }
     const provEn = t.closest('input[data-prov-enabled]');
     if (provEn) { setProviderEnabled(provEn.dataset.provEnabled, provEn.checked); return; }
     const plugAct = t.closest('input[data-plug-active]');
@@ -6091,7 +6252,7 @@ function renderSettingsView() {
     const t = e.target;
     if (t.id === 'set-fontsize') {
       textFontSize = Math.max(10, Math.min(32, Number(t.value)));
-      localStorage.setItem('textFontSize', String(textFontSize));
+      lsSet('textFontSize', String(textFontSize));
       applyTextFontSize();
       const v = document.getElementById('set-fontsize-val');
       if (v) v.textContent = textFontSize + 'px';
@@ -6099,7 +6260,7 @@ function renderSettingsView() {
     }
     if (t.id === 'set-app-text') {
       appTextScale = Math.max(0.8, Math.min(1.5, Number(t.value) / 100));
-      localStorage.setItem('appTextScale', String(appTextScale));
+      lsSet('appTextScale', String(appTextScale));
       applyAppSize();
       const v = document.getElementById('set-app-text-val');
       if (v) v.textContent = Math.round(appTextScale * 100) + '%';
@@ -6107,7 +6268,7 @@ function renderSettingsView() {
     }
     if (t.id === 'set-app-icon') {
       appIconScale = Math.max(0.8, Math.min(1.5, Number(t.value) / 100));
-      localStorage.setItem('appIconScale', String(appIconScale));
+      lsSet('appIconScale', String(appIconScale));
       applyAppSize();
       const v = document.getElementById('set-app-icon-val');
       if (v) v.textContent = Math.round(appIconScale * 100) + '%';
