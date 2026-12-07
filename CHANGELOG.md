@@ -7,6 +7,38 @@ Mutuo started life as a single-file "PDF torrent reader" and grew into a
 desktop reading app. `v0.7.0` is the first tagged release and captures the
 app as it stands today; earlier work is folded into it below.
 
+## [0.8.1] - 2026-12-07
+
+### Added
+- **Fluent design restyle** — the front end and the profile picker follow
+  the Windows 11 Fluent design system: flat elevation steps, a display face
+  for headings, inline SVG line icons in place of emoji glyphs (the UI is
+  emoji-free), and restyled rows, tabs, toasts and settings panels.
+- **"Dark blue" theme** — the pre-Fluent blue-tinted dark palette is kept
+  as an opt-in theme option.
+- **Honest book loading screen** — while a book opens, the loading overlay
+  reports the stage the engine is actually in (metadata, pieces, rendering)
+  instead of a generic spinner, and clears as soon as the first page draws.
+- **Auto-login** — Settings → Profile can pin a profile to open directly on
+  launch (the picker flashes briefly, then navigates straight in).
+  Password-protected profiles are rejected so a saved preference is never
+  silently dead; an explicit `--profile` still wins over the saved choice.
+
+### Changed
+- **Profile picker** — the launch picker is more concise.
+- **README** — the Linux/macOS section is now accurate: no installer is
+  published on those platforms; the app is a portable folder built with
+  `./build_bundle.sh` on a machine of the matching OS (PyInstaller cannot
+  cross-compile).
+
+### Fixed
+- **Favorites: provider PDFs would not open** — a duplicated `kind` key in
+  the shared collection renderer made live-PDF rows render as direct-PDF
+  rows with an undefined PDF id, so clicking one pointed the viewer at
+  `/api/pdf/direct?pid=undefined` (loading, then nothing). Live rows are
+  now marked with a `live` flag and always open through the live path.
+  My Shelf (grouped view) and the Library were unaffected.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added

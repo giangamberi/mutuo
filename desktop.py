@@ -117,6 +117,9 @@ _active_profile: str | None = None  # profile the running server serves
 # unlock). PENDING_OPEN holds a file passed via --open until a profile is
 # selected, then it is added to that profile's catalog.
 _LAST_USED_FILE = DATA_DIR / "last_used_profile.json"
+# auto-login (Settings → Profile): the profile opened directly on launch,
+# written as {"name": ...}; an absent/empty file means "never".
+_AUTO_LOGIN_FILE = DATA_DIR / "auto_login_profile.json"
 PENDING_OPEN = ""
 
 
@@ -448,6 +451,27 @@ class ProfileAPI:
     def active_profile(self) -> dict:
         return {"name": _active_profile}
 
+    def auto_login(self) -> dict:
+        """The profile opened directly on launch ("" = never)."""
+        return {"name": _auto_login()}
+
+    def set_auto_login(self, name: str) -> dict:
+        """Save (or clear, name="") the auto-login profile. Protected or
+        missing profiles are rejected here so a saved preference is never
+        silently dead — the picker can't unlock what it can't verify."""
+        name = (name or "").strip()
+        if not name:
+            _set_auto_login("")
+            return {"ok": True}
+        for p in profiles.profiles.list():
+            if p["name"] == name:
+                if p.get("has_password"):
+                    return {"ok": False,
+                            "error": "Profile is password-protected — it cannot auto-login."}
+                _set_auto_login(name)
+                return {"ok": True}
+        return {"ok": False, "error": "Profile not found."}
+
     def rename_profile(self, name: str, new_name: str) -> dict:
         """Rename the active profile. The server is stopped first (its data
         dir can't be moved while files are open), then restarted."""
@@ -635,6 +659,23 @@ def _set_last_used(name: str) -> None:
         pass
 
 
+def _auto_login() -> str:
+    try:
+        return json.loads(_AUTO_LOGIN_FILE.read_text(encoding="utf-8")).get("name", "")
+    except (OSError, json.JSONDecodeError, ValueError):
+        return ""
+
+
+def _set_auto_login(name: str) -> None:
+    try:
+        if not name:
+            _AUTO_LOGIN_FILE.unlink(missing_ok=True)
+            return
+        _AUTO_LOGIN_FILE.write_text(json.dumps({"name": name}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _upload_pending_open() -> None:
     """Add the --open file to the profile the user just selected."""
     global PENDING_OPEN
@@ -751,6 +792,15 @@ def main() -> None:
         # picker on screen)
         threading.Thread(target=lambda: api.select_profile(direct_profile, ""),
                          daemon=True).start()
+    else:
+        # auto-login (Settings → Profile) reuses the exact same flash-select
+        # path as --profile: the picker shows briefly, then navigates to the
+        # app. A missing/protected profile just fails verify() and leaves the
+        # picker on screen. An explicit --profile wins over the saved choice.
+        auto = _auto_login()
+        if auto:
+            threading.Thread(target=lambda: api.select_profile(auto, ""),
+                             daemon=True).start()
 
     try:
         webview.start()

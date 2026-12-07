@@ -1,6 +1,8 @@
 # runtime state
 profiles/
 profiles.json
+last_used_profile.json
+auto_login_profile.json
 # custom (user-added) plugins — not part of the shipped app
 plugins/internet_archive.py
 plugins/mangadex.py

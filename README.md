@@ -174,9 +174,10 @@ so updates never touch it.
 
 ### Option B — Linux / macOS (portable bundle)
 
-Download the latest bundle for your platform from the
-[releases](https://github.com/giangamberi/mutuo/releases) page, unpack it,
-and run the `Mutuo` binary:
+There is no installer on these platforms — the app is a portable folder.
+Only the Windows installer is published as a release asset today; the
+Linux/macOS bundles are built with `./build_bundle.sh` **on a machine of
+the matching OS** (PyInstaller can't cross-compile), then unpacked and run:
 
 ```bash
 # Linux  (Mutuo-0.8.0-linux-x86_64.tar.gz)
