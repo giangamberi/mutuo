@@ -1,0 +1,109 @@
+name: Release
+
+# Builds the Windows installer and the Linux bundle on their own runners
+# (PyInstaller cannot cross-compile) and, on a v* tag push, attaches them to
+# the GitHub release. Manual runs (workflow_dispatch) just produce artifacts.
+#
+# No macOS job: private repos have no free macOS runner minutes.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # build_installer.ps1 hard-requires .venv\Scripts\python.exe, so the
+      # venv has to exist before it runs.
+      - name: Create venv
+        run: py -3.12 -m venv .venv
+      - name: Install deps
+        run: .venv\Scripts\pip install -r requirements.txt pyinstaller
+      - name: Build bundle + installer
+        shell: pwsh
+        run: .\build_installer.ps1
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $ver = python -c "import version; print(version.__version__)"
+          Compress-Archive -Path dist\Mutuo\* -DestinationPath "dist\Mutuo-$ver-win64.zip" -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mutuo-windows
+          path: |
+            installer/output/Mutuo-Setup-*.exe
+            dist/Mutuo-*-win64.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Mutuo.spec collects webview.platforms, and PyInstaller's analysis
+      # imports it — on Linux that pulls in PyGObject + GTK3 + WebKit2GTK.
+      # The t64-suffixed names are Ubuntu 24.04; the fallback covers 22.04.
+      - name: Install system libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-0t64 libwebkit2gtk-4.1-0 python3-gi \
+            || sudo apt-get install -y libgtk-3-0 libwebkit2gtk-4.1-0 python3-gi
+      - name: Install deps
+        run: python -m pip install -r requirements.txt
+      # Gate: nothing ships unless the deterministic suite passes. e2e_test
+      # exits 0 even when B1 skips (DHT is blocked on runners), so check the
+      # exit code AND the success line.
+      - name: E2E gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python e2e_test.py | tee e2e.log
+          grep -q "ALL E2E TESTS PASSED" e2e.log
+      # build_bundle.sh is mode 100644 in git, so ./build_bundle.sh would hit
+      # "Permission denied" on a fresh checkout — invoke it via bash.
+      - name: Build + package
+        run: bash build_bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mutuo-linux
+          path: dist/Mutuo-*.tar.gz
+
+  release:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      # gh release upload (not softprops/action-gh-release) so an existing
+      # release's hand-curated notes are never overwritten on re-runs.
+      - name: Create release (if missing) + upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            # Notes = the top CHANGELOG section for this version, its
+            # heading line excluded; fall back if extraction yields nothing.
+            body="$(awk '/^## \[/{if (f) exit; f=1; next} f{print}' CHANGELOG.md)"
+            [ -n "$body" ] || body="See the CHANGELOG for release notes."
+            gh release create "$tag" --title "$tag" --notes "$body"
+          fi
+          mapfile -t files < <(find artifacts -type f \
+            \( -name 'Mutuo-Setup-*.exe' -o -name 'Mutuo-*-win64.zip' \
+               -o -name 'Mutuo-*-linux-*.tar.gz' \))
+          [ "${#files[@]}" -gt 0 ] || { echo "no build artifacts found" >&2; exit 1; }
+          gh release upload "$tag" "${files[@]}" --clobber
