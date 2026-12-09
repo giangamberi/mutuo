@@ -38,14 +38,20 @@ if ($LASTEXITCODE -ne 0 -or -not $ver) { throw "could not read version from vers
 $ver = "$ver".Trim()
 $iss = Join-Path $root "installer\Mutuo.iss"
 # line-based match: the earlier raw (?m)^...$ -replace silently no-oped on
-# CRLF files and shipped an installer with the stale version
-$lines = Get-Content $iss
+# CRLF files and shipped an installer with the stale version.
+# Write back via .NET file APIs, not Set-Content -NoNewline: with an array
+# value it drops the line separators (PS 5.1 and 7 alike), collapsing the
+# .iss into one line so ISPP sees no [Setup] directives at all. ReadAllText/
+# ReadAllLines behave identically in both shells; keep the file's own EOL.
+$raw = [System.IO.File]::ReadAllText($iss)
+$eol = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
+$lines = [System.IO.File]::ReadAllLines($iss)
 for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match '^#define MyAppVersion ') {
         $lines[$i] = "#define MyAppVersion `"$ver`""
     }
 }
-Set-Content $iss -Value $lines -NoNewline -Encoding Default
+[System.IO.File]::WriteAllText($iss, (($lines -join $eol) + $eol), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "    version $ver -> $iss"
 # verify the sync actually landed
 if (-not (Select-String -Path $iss -Pattern ('#define MyAppVersion "' + $ver + '"') -SimpleMatch -Quiet)) {

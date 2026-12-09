@@ -27,6 +27,11 @@ jobs:
         run: py -3.12 -m venv .venv
       - name: Install deps
         run: .venv\Scripts\pip install -r requirements.txt pyinstaller
+      # The image bundles Inno Setup 6.7.1; the .iss targets 7. choco (preinstalled)
+      # puts 7.x in C:\Program Files (x86)\Inno Setup 7, already the preferred
+      # entry in build_installer.ps1's ISCC candidate list.
+      - name: Install Inno Setup 7
+        run: choco install innosetup --y
       - name: Build bundle + installer
         shell: pwsh
         run: .\build_installer.ps1
