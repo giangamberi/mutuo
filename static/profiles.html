@@ -2,7 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Choose a profile</title>
+<title data-i18n="picker.title">Choose a profile</title>
+<!-- i18n runtime + language dictionaries as plain <script> tags: this page is
+     opened over file:// by pywebview, and Chromium blocks fetch() of JSON
+     from file:// origins, so each dictionary is a script setting window.I18N.
+     Relative srcs resolve against this page's own directory (static/). -->
+<script src="i18n.js"></script>
+<script src="i18n/en.js"></script>
+<script src="i18n/it.js"></script>
+<script src="i18n/de.js"></script>
+<script src="i18n/fr.js"></script>
+<script src="i18n/es.js"></script>
+<script src="i18n/pt.js"></script>
+<script src="i18n/pt-BR.js"></script>
+<script src="i18n/zh-CN.js"></script>
+<script src="i18n/ja.js"></script>
+<script src="i18n/ru.js"></script>
+<script src="i18n/tr.js"></script>
 <style>
   /* Windows 11 Fluent (dark) — same token set as the main app */
   :root {
@@ -30,7 +46,23 @@
   .empty { color:var(--dim); font-size:13px; padding:6px 2px; }
   .profile { display:flex; align-items:center; gap:10px; padding:12px 14px; background:var(--panel); border:1px solid var(--border-strong); border-radius:4px; cursor:pointer; }
   .profile:hover { background:var(--panel-3); }
+  .profile .pball { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
+    flex:0 0 auto; border-radius:50%; font-size:10px; font-weight:600; line-height:1; user-select:none; }
   .profile .name { flex:1; font-size:14px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* ball color control: paint trigger + a compact row of the 8 palette
+     swatches, popped up beside the trigger (absolute, no list reflow) */
+  .profile .color { position:relative; flex:0 0 auto; }
+  .profile .color .cbtn { width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center;
+    background:transparent; border:1px solid transparent; border-radius:4px; color:var(--dim); cursor:pointer; }
+  .profile .color .cbtn:hover { background:var(--hover); color:var(--text); }
+  .profile .color .swatches { display:none; position:absolute; right:0; top:calc(100% + 2px); z-index:20;
+    gap:5px; padding:7px 9px; background:var(--panel-3); border:1px solid var(--border-strong);
+    border-radius:6px; box-shadow:0 8px 24px var(--shadow-strong); }
+  .profile .color.open .swatches { display:flex; }
+  .profile .color .swatches .sw { width:18px; height:18px; padding:0; border-radius:50%;
+    border:1px solid var(--border-strong); cursor:pointer; }
+  .profile .color .swatches .sw:hover { transform:scale(1.12); }
+  .profile .color .swatches .sw.sel { outline:2px solid var(--text); outline-offset:1px; }
   .profile .badge { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--dim); border:1px solid var(--border-strong); border-radius:4px; padding:2px 8px; white-space:nowrap; }
   .profile .badge.acc { color:var(--acc); border-color:rgba(76,194,255,.45); }
   .profile .del { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; flex:0 0 auto; background:transparent; border:1px solid transparent; border-radius:4px; color:var(--dim); cursor:pointer; padding:0; }
@@ -57,32 +89,34 @@
 <body>
 <div class="card">
   <h1><span class="brand-mark"><svg class="ic ic-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="4" height="16" rx="1"/><rect x="9.3" y="4" width="4" height="16" rx="1"/><path d="m16 4.7 3.7 1-3.6 13.5-3.7-1z"/></svg></span>Mutuo</h1>
-  <p class="sub">Choose a profile to open</p>
-  <div class="profiles" id="profiles"><div class="empty">Loading…</div></div>
+  <p class="sub" data-i18n="picker.sub">Choose a profile to open</p>
+  <div class="profiles" id="profiles"><div class="empty" data-i18n="picker.loading">Loading…</div></div>
 
   <!-- shown when a password-protected profile is selected -->
   <div class="unlock" id="unlock" style="display:none">
-    <label for="un-pass">Password for <span id="un-name"></span></label>
+    <!-- label text is set by openProfile() via i18n.t('picker.password_for',
+         {name}) because the profile name is only known at click time -->
+    <label for="un-pass" id="un-pass-label">Password for</label>
     <input id="un-pass" type="password" autocomplete="current-password">
     <div class="row">
-      <button id="un-ok" class="primary">Unlock</button>
-      <button id="un-cancel" class="ghost">Cancel</button>
+      <button id="un-ok" class="primary" data-i18n="picker.unlock">Unlock</button>
+      <button id="un-cancel" class="ghost" data-i18n="common.cancel">Cancel</button>
     </div>
   </div>
 
-  <button id="np-toggle" class="ghost" style="width:100%;margin-top:10px">Create a new profile</button>
+  <button id="np-toggle" class="ghost" style="width:100%;margin-top:10px" data-i18n="picker.create_new">Create a new profile</button>
 
   <!-- collapsed by default to keep the picker concise; render() forces it
        open when there are zero profiles (it's the only way in) -->
   <div id="newprof" style="display:none">
     <div class="divider"></div>
-    <p class="newlabel">Create a new profile</p>
-    <label for="np-name">Name</label>
-    <input id="np-name" placeholder="e.g. work, personal" autocomplete="off">
-    <label for="np-pass">Password (optional)</label>
-    <input id="np-pass" type="password" placeholder="leave blank for no password" autocomplete="new-password">
+    <p class="newlabel" data-i18n="picker.create_new">Create a new profile</p>
+    <label for="np-name" data-i18n="common.name">Name</label>
+    <input id="np-name" placeholder="e.g. work, personal" data-i18n-placeholder="picker.name_ph" autocomplete="off">
+    <label for="np-pass" data-i18n="picker.pass_optional">Password (optional)</label>
+    <input id="np-pass" type="password" placeholder="leave blank for no password" data-i18n-placeholder="picker.pass_ph" autocomplete="new-password">
     <div class="row">
-      <button id="np-create" class="primary">Create profile</button>
+      <button id="np-create" class="primary" data-i18n="picker.create_btn">Create profile</button>
     </div>
   </div>
 
@@ -91,8 +125,95 @@
   <p class="ver" id="ver"></p>
 </div>
 <script>
+// Resolve the language (stored device-level choice → OS language → en) and
+// translate the static markup before the first paint of dynamic content.
+i18n.init();
+i18n.apply(document);
 const X_ICON = '<svg class="ic ic-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>';
 const LOCK_ICON = '<svg class="ic ic-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+// ---- profile ball: same palette + derivation as the app's index.html (the
+// two pages are standalone with no shared module, so the few lines are
+// duplicated on purpose). The registry stores a palette KEY; when no color
+// is stored it's derived from the name — deterministic across page loads. ----
+const PALETTE = {
+  blue: ['#0078d4', '#fff'], teal: ['#00b7c3', '#fff'], green: ['#10893e', '#fff'],
+  amber: ['#ffb900', '#1a1a1a'], orange: ['#ca5010', '#fff'], red: ['#d13438', '#fff'],
+  purple: ['#8764b8', '#fff'], gray: ['#797979', '#fff'],
+};
+const PALETTE_KEYS = Object.keys(PALETTE);
+const PALETTE_ICON = '<svg class="ic ic-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>';
+function ballInitials(name) {
+  const w = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return '?';
+  // single word: first two chars; multi-word: first letter of the first two
+  return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
+}
+function ballKey(name, stored) {
+  if (stored && PALETTE[stored]) return stored;
+  let h = 0;
+  const s = (name || '').toLowerCase();
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return PALETTE_KEYS[h % PALETTE_KEYS.length];
+}
+function makeBall(p) {
+  const s = document.createElement('span');
+  s.className = 'pball';
+  const [bg, fg] = PALETTE[ballKey(p.name, p.color)];
+  s.style.background = bg;
+  s.style.color = fg;
+  s.textContent = ballInitials(p.name);
+  return s;
+}
+function makeColorControl(p) {
+  const wrap = document.createElement('span');
+  wrap.className = 'color';
+  const btn = document.createElement('button');
+  btn.className = 'cbtn';
+  btn.title = i18n.t('picker.ball_color');
+  btn.innerHTML = PALETTE_ICON;
+  const box = document.createElement('span');
+  box.className = 'swatches';
+  const cur = ballKey(p.name, p.color);
+  for (const k of PALETTE_KEYS) {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'sw' + (k === cur ? ' sel' : '');
+    sw.title = k;
+    sw.style.background = PALETTE[k][0];
+    // stopPropagation: the row's own click would start opening the profile
+    sw.onclick = (e) => { e.stopPropagation(); pickColor(p.name, k, box); };
+    box.appendChild(sw);
+  }
+  btn.onclick = (e) => { e.stopPropagation(); wrap.classList.toggle('open'); };
+  wrap.appendChild(btn);
+  wrap.appendChild(box);
+  return wrap;
+}
+// persist the pick, then recolor this profile's ball in place (a full
+// re-render would drop a pending two-step delete)
+async function pickColor(name, key, box) {
+  let r;
+  try { r = await api().set_profile_color(name, key); }
+  catch (e) { r = { ok: false, error: e.message || String(e) }; }
+  if (!r || !r.ok) {
+    document.getElementById('err').textContent = (r && r.error) || i18n.t('picker.ball_color_failed');
+    return;
+  }
+  const [bg, fg] = PALETTE[key];
+  const row = document.querySelector('.profile[data-prof="' + name.replace(/"/g, '\\"') + '"]');
+  if (row) {
+    const b = row.querySelector('.pball');
+    if (b) { b.style.background = bg; b.style.color = fg; }
+  }
+  box.querySelectorAll('.sw').forEach(s => s.classList.toggle('sel', s.title === key));
+}
+// clicking anywhere outside a control closes any open swatch row
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.color')) {
+    document.querySelectorAll('.color.open').forEach(c => c.classList.remove('open'));
+  }
+});
+
 const api = () => window.pywebview.api;
 let profiles = [];
 let unlockTarget = null;
@@ -104,12 +225,15 @@ function render() {
   // zero profiles: the create section is the only way in — force it open
   if (!profiles.length) {
     setNewProfVisible(true, false);
-    el.innerHTML = '<div class="empty">No profiles yet — create one below.</div>';
+    el.innerHTML = '<div class="empty"></div>';
+    el.firstChild.textContent = i18n.t('picker.empty');
     return;
   }
   for (const p of profiles) {
     const row = document.createElement('div');
     row.className = 'profile';
+    row.dataset.prof = p.name;
+    row.appendChild(makeBall(p));
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = p.name;
@@ -117,18 +241,19 @@ function render() {
     if (p.last_used) {
       const b = document.createElement('span');
       b.className = 'badge acc';
-      b.textContent = 'last used';
+      b.textContent = i18n.t('picker.last_used');
       row.appendChild(b);
     }
     if (p.has_password) {
       const b = document.createElement('span');
       b.className = 'badge';
-      b.innerHTML = LOCK_ICON + ' protected';
+      b.innerHTML = LOCK_ICON + ' ' + i18n.t('picker.protected');
       row.appendChild(b);
     }
+    row.appendChild(makeColorControl(p));
     const del = document.createElement('button');
     del.className = 'del';
-    del.title = 'Delete profile';
+    del.title = i18n.t('picker.delete_title');
     del.innerHTML = X_ICON;
     del.onclick = (e) => { e.stopPropagation(); armDelete(del, p.name); };
     row.appendChild(del);
@@ -136,6 +261,9 @@ function render() {
     el.appendChild(row);
   }
 }
+// i18n.setLang() hook: rebuild the dynamic profile rows so badges, titles
+// and the empty-state message switch language without a page reload.
+window.__i18nRerender = render;
 
 async function refresh() {
   profiles = await api().list_profiles();
@@ -151,7 +279,7 @@ function armDelete(btn, name) {
     return;
   }
   if (deleteArmed) { clearTimeout(deleteArmed.timer); disarm(deleteArmed.btn); }
-  btn.textContent = 'sure?';
+  btn.textContent = i18n.t('picker.sure');
   btn.classList.add('armed');
   const timer = setTimeout(() => { disarm(btn); deleteArmed = null; }, 2500);
   deleteArmed = { name, btn, timer };
@@ -162,7 +290,10 @@ function openProfile(p) {
   document.getElementById('err').textContent = '';
   if (p.has_password) {
     unlockTarget = p;
-    document.getElementById('un-name').textContent = p.name;
+    // the label interpolates the profile name, so it is built here rather
+    // than via a data-i18n attribute (apply() cannot pass params)
+    document.getElementById('un-pass-label').textContent =
+      i18n.t('picker.password_for', { name: p.name });
     document.getElementById('un-pass').value = '';
     document.getElementById('unlock').style.display = 'block';
     document.getElementById('un-pass').focus();
@@ -173,7 +304,7 @@ function openProfile(p) {
 
 async function doSelect(name, password) {
   const status = document.getElementById('status');
-  status.textContent = 'Opening "' + name + '"…';
+  status.textContent = i18n.t('picker.opening', { name: name });
   const r = await api().select_profile(name, password);
   if (!r.ok) {
     status.textContent = '';
@@ -217,7 +348,7 @@ document.getElementById('np-create').onclick = async () => {
   const password = document.getElementById('np-pass').value;
   const err = document.getElementById('err');
   err.textContent = '';
-  if (!name) { err.textContent = 'Enter a name.'; return; }
+  if (!name) { err.textContent = i18n.t('picker.name_required'); return; }
   const r = await api().create_profile(name, password);
   if (!r.ok) { err.textContent = r.error; return; }
   document.getElementById('np-name').value = '';

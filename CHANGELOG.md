@@ -7,6 +7,35 @@ Mutuo started life as a single-file "PDF torrent reader" and grew into a
 desktop reading app. `v0.7.0` is the first tagged release and captures the
 app as it stands today; earlier work is folded into it below.
 
+## [0.8.2] - 2026-12-10
+
+### Added
+- **Multilingual UI (11 languages)** — the app text (UI chrome, not book
+  content) is now localized in English, Italian, German, French, Spanish,
+  Portuguese (Portugal), Brazilian Portuguese, Simplified Chinese, Japanese,
+  Russian and Turkish. The UI follows the OS language by default with a
+  per-key English fallback, and Settings → Display → Language overrides it
+  ("System" restores OS-following). The profile picker follows the OS
+  language as well.
+- **"System" app theme** — a fifth theme that follows the OS light/dark
+  setting.
+- **Profile chip** — the app header shows the active profile (colored ball +
+  name) with a dropdown: one-click switch to another profile, ball-color
+  picker and password management, no round-trip through the picker page.
+- **Profile ball colors** — an 8-color palette per profile, set from the
+  profile picker or the in-app chip; the registry stores the palette key and
+  the UI owns the hex mapping.
+
+### Changed
+- **Favorites merged into My Shelf** — the rail's Favorites tab is gone;
+  starring lives on the My Shelf rows and starred books collect in
+  My Shelf → Starred. Starred books are now always on the shelf
+  (favorites ⊆ shelf): profiles from older builds self-heal on the first
+  shelf fetch after the upgrade, and un-shelving a book clears its star so a
+  deliberate un-shelve never reappears.
+- **README** — the Linux bundle is now published as a release asset (built
+  by CI); macOS remains a local build.
+
 ## [0.8.1] - 2026-12-07
 
 ### Added

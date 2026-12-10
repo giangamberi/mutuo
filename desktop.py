@@ -490,6 +490,15 @@ class ProfileAPI:
         self._navigate_later(APP_URL)  # reload so the UI shows the new name
         return {"ok": True}
 
+    def set_profile_color(self, name: str, color: str) -> dict:
+        """Set (or clear, color="") a profile's ball color — called by the
+        picker page and the app's chip dropdown after a swatch pick."""
+        try:
+            profiles.profiles.set_color(name, color or "")
+            return {"ok": True}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
     def set_profile_password(self, current: str, new: str) -> dict:
         """Change (or clear, new="") the active profile's password."""
         global _active_profile

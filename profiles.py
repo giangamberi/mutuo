@@ -45,6 +45,12 @@ PROFILE_DIRS = [".torrents", ".pdfs", ".texts", ".epubs", ".files", "downloads"]
 # SHA-256 is the OWASP-recommended floor; ~0.1s per hash.
 PBKDF2_ITERATIONS = 200_000
 
+# Ball-avatar colors: the registry stores the KEY, never the hex — the front
+# end owns the key→hex map (and derives a default from the name when no color
+# is stored), so a stale registry can't paint a colour the UI doesn't know.
+PALETTE_KEYS = ("blue", "teal", "green", "amber", "orange", "red",
+                "purple", "gray")
+
 
 def _hash_password(password: str, salt: bytes) -> str:
     return hashlib.pbkdf2_hmac(
@@ -82,7 +88,7 @@ class ProfileStore:
         with self._lock:
             return [
                 {"name": p["name"], "has_password": p.get("has_password", False),
-                 "created": p.get("created")}
+                 "created": p.get("created"), "color": p.get("color")}
                 for p in self._profiles
             ]
 
@@ -175,6 +181,22 @@ class ProfileStore:
                 entry["has_password"] = False
                 entry.pop("salt", None)
                 entry.pop("hash", None)
+            self._save()
+
+    def set_color(self, name: str, color: str) -> None:
+        """Set (or clear, color="") a profile's ball color. ``color`` must be
+        a known palette key (see PALETTE_KEYS) — the UI owns the hex mapping."""
+        color = (color or "").strip()
+        if color and color not in PALETTE_KEYS:
+            raise ValueError("unknown color")
+        with self._lock:
+            entry = next((p for p in self._profiles if p["name"] == name), None)
+            if not entry:
+                raise ValueError("profile not found")
+            if color:
+                entry["color"] = color
+            else:
+                entry.pop("color", None)
             self._save()
 
     def delete(self, name: str) -> None:

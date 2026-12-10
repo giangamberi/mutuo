@@ -89,19 +89,9 @@ async def _lifespan(app: FastAPI):
     # enqueue torrents that are catalogued but not yet in the session
     for item in catalog.items():
         engine.add_torrent_async(item.magnet)
-    # one-time migration: when the shelf feature is first introduced, any
-    # existing favorites are added to the shelf (favorites ⊆ shelf). Skipped
-    # once shelf.json exists so a user can remove a favorited book from the
-    # shelf without it reappearing on the next restart.
-    if not SHELF_INDEX.exists():
-        shelf = _load_shelf()
-        shelf_keys = {s["key"] for s in shelf}
-        for f in _load_favorites():
-            if f["key"] not in shelf_keys:
-                shelf.append(dict(f))
-                shelf_keys.add(f["key"])
-        if shelf:
-            _save_shelf(shelf)
+    # fold pre-existing favorites into the shelf (favorites ⊆ shelf) —
+    # idempotent, so a deliberate un-shelve never reappears
+    _fold_favorites_into_shelf()
     try:
         yield
     finally:
@@ -139,7 +129,8 @@ def get_profile() -> JSONResponse:
     p = profiles.profiles.get(PROFILE_NAME) or {}
     return JSONResponse({"ok": True, "name": PROFILE_NAME,
                          "version": version.__version__,
-                         "has_password": bool(p.get("has_password"))})
+                         "has_password": bool(p.get("has_password")),
+                         "color": p.get("color")})
 
 
 class AddRequest(BaseModel):
@@ -1216,6 +1207,27 @@ def _save_shelf(shelf: list) -> None:
     tmp.replace(SHELF_INDEX)
 
 
+def _fold_favorites_into_shelf() -> None:
+    """Keep the favorites ⊆ shelf invariant for profiles that predate it.
+
+    Any favorites.json entry missing from shelf.json is added to the shelf —
+    idempotent, and a no-op (no write) once everything is folded. Called
+    lazily from GET /api/shelf so a profile that carried starred-but-unshelved
+    books from an older build self-heals on the first poll after an upgrade.
+    A book a user deliberately un-shelves can't reappear: un-shelving also
+    drops the favorite (see DELETE /api/shelf)."""
+    shelf = _load_shelf()
+    shelf_keys = {s["key"] for s in shelf}
+    missing = [f for f in _load_favorites() if f["key"] not in shelf_keys]
+    if not missing:
+        return
+    for f in missing:
+        entry = dict(f)  # keep the favorite's own fields (status, tags, …)
+        entry["status"] = entry.get("status") or "toread"
+        shelf.append(entry)
+    _save_shelf(shelf)
+
+
 def _load_recent() -> list:
     try:
         data = json.loads(RECENT_INDEX.read_text(encoding="utf-8"))
@@ -1751,6 +1763,7 @@ def add_favorite(req: FavoriteRequest) -> JSONResponse:
 
 @app.get("/api/shelf")
 def list_shelf() -> JSONResponse:
+    _fold_favorites_into_shelf()  # self-healing: favorites ⊆ shelf
     return JSONResponse(_load_shelf())
 
 
@@ -1775,6 +1788,11 @@ def remove_from_shelf(key: str) -> JSONResponse:
     if len(kept) == len(shelf):
         raise HTTPException(404, "not on shelf")
     _save_shelf(kept)
+    # keep the invariant in the un-shelf direction: a book off the shelf can't
+    # stay starred (and the lazy fold can't resurface it on the next poll)
+    favs = _load_favorites()
+    if any(f["key"] == key for f in favs):
+        _save_favorites([f for f in favs if f["key"] != key])
     return JSONResponse({"ok": True})
 
 

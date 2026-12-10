@@ -151,8 +151,8 @@ Front end (PDF.js)                    FastAPI (app.py)                libtorrent
 - **`desktop.py`** is the native shell (pywebview / system WebView2). It
   shows a profile picker, spawns the FastAPI server scoped to
   `profiles/<name>/`, and navigates the same window to the app.
-- **`static/index.html`** is a single-page UI: a rail (Library / Favorites
-  / My Shelf / Recent / Catalogs / Plugins / Settings), a provider tab bar
+- **`static/index.html`** is a single-page UI: a rail (Library / My Shelf
+  / Recent / Catalogs / Plugins / Settings), a provider tab bar
   + file browser, and the readers. No build step, no framework.
 
 ## Installation
@@ -175,16 +175,16 @@ so updates never touch it.
 ### Option B — Linux / macOS (portable bundle)
 
 There is no installer on these platforms — the app is a portable folder.
-Only the Windows installer is published as a release asset today; the
-Linux/macOS bundles are built with `./build_bundle.sh` **on a machine of
-the matching OS** (PyInstaller can't cross-compile), then unpacked and run:
+The **Linux** bundle is published as a release asset (built by CI); the
+macOS bundle is not published — build it with `./build_bundle.sh` **on a
+macOS machine** (PyInstaller can't cross-compile), then unpack and run:
 
 ```bash
-# Linux  (Mutuo-0.8.0-linux-x86_64.tar.gz)
+# Linux  (Mutuo-0.8.1-linux-x86_64.tar.gz — from the releases page)
 tar xzf Mutuo-*-linux-*.tar.gz
 ./Mutuo/Mutuo
 
-# macOS  (Mutuo-0.8.0-macos-arm64.zip — contains Mutuo/Mutuo.app)
+# macOS  (Mutuo-0.8.1-macos-arm64.zip — contains Mutuo/Mutuo.app)
 unzip Mutuo-*-macos-*.zip
 open Mutuo/Mutuo.app
 ```
